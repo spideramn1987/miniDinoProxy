@@ -1,0 +1,29 @@
+{
+  "domain": "rs_kld10",
+  "name": "RS-KLD10 Star Projector",
+  "bluetooth": [
+    {
+      "local_name": "RS-KLD10-APP",
+      "connectable": true
+    },
+    {
+      "local_name": "RS-KLD10*",
+      "connectable": true
+    },
+    {
+      "local_name": "BL-APP",
+      "connectable": true
+    }
+  ],
+  "codeowners": ["@spideramn1987"],
+  "config_flow": true,
+  "dependencies": ["bluetooth_adapters", "http"],
+  "documentation": "https://github.com/spideramn1987/miniDinoProxy",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/spideramn1987/miniDinoProxy/issues",
+  "requirements": [
+    "bleak>=0.21.1",
+    "bleak-retry-connector>=3.5.0"
+  ],
+  "version": "1.0.0"
+}

@@ -1,0 +1,163 @@
+set_dual_color:
+  name: Set Dual-Color Preset
+  description: Activate one of the 6 vendor dual-color Ocean Wave chips (RB, RG, RW, BG, BW, GW). RW/BW/GW enable White + RGB together; RB/RG/BG use pure dual RGB channels.
+  fields:
+    device_id:
+      name: Device
+      description: Target RS-KLD10 device (optional if only one is configured).
+      required: false
+      selector:
+        device:
+          integration: rs_kld10
+    preset:
+      name: Dual-Color Chip
+      description: Dual-color combination to activate.
+      required: true
+      example: "RB"
+      selector:
+        select:
+          options:
+            - "RB"
+            - "RG"
+            - "RW"
+            - "BG"
+            - "BW"
+            - "GW"
+
+set_preset_scene:
+  name: Activate Built-in Preset Scene
+  description: Activate one of the 48 built-in scenes by name (e.g. "Medley: Ocean") or by category (0-4) and index.
+  fields:
+    device_id:
+      name: Device
+      required: false
+      selector:
+        device:
+          integration: rs_kld10
+    scene:
+      name: Scene Name
+      description: Named scene in "Category: Name" format (e.g. "Medley: Sunrise").
+      required: false
+      example: "Medley: Sunrise"
+      selector:
+        text:
+    category:
+      name: Category Index (0-4)
+      description: Optional numeric category (0=Passion, 1=Nature, 2=Medley, 3=Festival, 4=Theme).
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 4
+          mode: box
+    index:
+      name: Scene Index
+      description: Optional numeric scene index within category.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 21
+          mode: box
+
+set_custom_scene:
+  name: Activate Custom Multi-Color Scene
+  description: Upload and run a custom multi-step scene (opcode 0x18), matching the vendor app's Custom Scene editor.
+  fields:
+    device_id:
+      name: Device
+      required: false
+      selector:
+        device:
+          integration: rs_kld10
+    colors:
+      name: RGB Color Stops
+      description: List of up to 8 hex colors (e.g. ["#FF0066", "#00CCFF", "#7B2FF7"]).
+      required: true
+      example: '["#FF0066", "#00CCFF"]'
+      selector:
+        object:
+    color_brightness:
+      name: Color Brightness (1-100)
+      required: false
+      default: 100
+      selector:
+        number:
+          min: 1
+          max: 100
+    color_action:
+      name: Color Transition Mode
+      description: 0 = Static, 1 = Flash, 2 = Breathe
+      required: false
+      default: 2
+      selector:
+        number:
+          min: 0
+          max: 2
+    change_rate:
+      name: Transition Speed (1-100)
+      required: false
+      default: 70
+      selector:
+        number:
+          min: 1
+          max: 100
+    wave_speed:
+      name: Wave Rotation Speed (0-3)
+      required: false
+      default: 2
+      selector:
+        number:
+          min: 0
+          max: 3
+    laser_enabled:
+      name: Enable Star Laser
+      required: false
+      default: true
+      selector:
+        boolean:
+    laser_brightness:
+      name: Star Laser Brightness (1-100)
+      required: false
+      default: 80
+      selector:
+        number:
+          min: 1
+          max: 100
+    laser_breathe:
+      name: Star Laser Breathe
+      required: false
+      default: false
+      selector:
+        boolean:
+    white_enabled:
+      name: Enable White LED
+      required: false
+      default: false
+      selector:
+        boolean:
+    white_brightness:
+      name: White LED Brightness (1-100)
+      required: false
+      default: 80
+      selector:
+        number:
+          min: 1
+          max: 100
+
+send_raw_command:
+  name: Send Raw BLE Hex Command
+  description: Write a raw hex payload (e.g. "5A 17 02 08") directly to GATT characteristic 0xFFE1.
+  fields:
+    device_id:
+      name: Device
+      required: false
+      selector:
+        device:
+          integration: rs_kld10
+    hex_payload:
+      name: Hex Payload
+      required: true
+      example: "5A 22"
+      selector:
+        text:

@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RS-KLD10 Lovelace Card — Interactive App Emulator Preview</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #030712;
+      color: #e5edff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: flex-start;
+      gap: 28px;
+      padding: 28px 16px;
+    }
+    .card-col {
+      width: 390px;
+      max-width: 100%;
+    }
+    .log-col {
+      width: 420px;
+      max-width: 100%;
+      background: #0b1329;
+      border: 1px solid rgba(130, 175, 255, 0.18);
+      border-radius: 18px;
+      padding: 16px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    h2 {
+      margin: 0 0 6px;
+      font-size: 1rem;
+      color: #2ee58d;
+    }
+    p {
+      margin: 0 0 12px;
+      font-size: 0.8rem;
+      color: rgba(215, 228, 255, 0.7);
+    }
+    #bleLog {
+      font-family: "Cascadia Code", Consolas, monospace;
+      font-size: 0.76rem;
+      background: #050914;
+      border-radius: 10px;
+      padding: 10px;
+      height: 440px;
+      overflow-y: auto;
+      line-height: 1.55;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .log-entry { margin-bottom: 4px; }
+    .hex { color: #2ee58d; font-weight: 600; }
+    .svc { color: #7eb6ff; }
+  </style>
+</head>
+<body>
+  <div class="card-col">
+    <rs-kld10-card id="demoCard"></rs-kld10-card>
+  </div>
+
+  <div class="log-col">
+    <h2>Simulated Home Assistant & BLE Proxy Trace</h2>
+    <p>Interact with the card on the left — every Home Assistant service call and corresponding GATT <code>0xFFE1</code> TX command is logged live below.</p>
+    <div id="bleLog"></div>
+  </div>
+
+  <script src="../custom_components/rs_kld10/frontend/rs-kld10-card.js"></script>
+  <script>
+    const ADDR = "58:42:00:01:4F:C0";
+    const sim = {
+      connected: true,
+      master_power: true,
+      ocean_power: true,
+      white_switch: true,
+      rgb_switch: true,
+      laser_switch: true,
+      white_brightness: 100,
+      rgb_brightness: 100,
+      star_brightness: 85,
+      rgb_color: [0, 38, 255],
+      rgb_saturation: 100,
+      ocean_breathe: false,
+      star_breathe: true,
+      wave_speed: 2,
+      sound_reactive: false,
+      audio_playing: false,
+      mic_sensitivity: 60,
+      rhythm_scene: 0,
+      volume: 18,
+      white_noise_mode: false,
+      white_noise_track: 0,
+      all_loop: true,
+      sleep_timer_remaining_minutes: 0,
+      active_effect: null,
+    };
+
+    const DUAL_HEX = {
+      RB: [255, 0, 255, 2, "Dual: RB"],
+      RG: [255, 255, 0, 2, "Dual: RG"],
+      RW: [255, 0, 0, 1, "Dual: RW"],
+      BG: [0, 255, 255, 2, "Dual: BG"],
+      BW: [0, 0, 255, 1, "Dual: BW"],
+      GW: [0, 255, 0, 1, "Dual: GW"],
+    };
+
+    const hex2 = (n) => Number(n).toString(16).padStart(2, "0").toUpperCase();
+    const logEl = document.getElementById("bleLog");
+    function logTx(svcName, bytes) {
+      const row = document.createElement("div");
+      row.className = "log-entry";
+      const hexStr = bytes.map(hex2).join(" ");
+      row.innerHTML = `<span class="svc">${svcName}</span> → <span class="hex">${hexStr}</span>`;
+      logEl.prepend(row);
+    }
+
+    const ENTITIES = {
+      ocean_wave: "light.mini_dinosaur_egg_ocean_wave",
+      star_laser: "light.mini_dinosaur_egg_star_laser",
+      master_power: "switch.mini_dinosaur_egg_master_power",
+      ocean_power: "switch.mini_dinosaur_egg_ocean_wave_power",
+      white_channel: "switch.mini_dinosaur_egg_white_channel",
+      colour_channel: "switch.mini_dinosaur_egg_colour_channel",
+      ocean_breathe: "switch.mini_dinosaur_egg_ocean_wave_breathe",
+      star_breathe: "switch.mini_dinosaur_egg_star_breathe",
+      sound_reactive: "switch.mini_dinosaur_egg_sound_reactive_mic",
+      wave_speed: "select.mini_dinosaur_egg_wave_speed",
+      audio_source: "select.mini_dinosaur_egg_audio_source",
+      white_noise_track: "select.mini_dinosaur_egg_white_noise_track",
+      loop_mode: "select.mini_dinosaur_egg_loop_mode",
+      rhythm_scene: "select.mini_dinosaur_egg_music_rhythm_scene",
+      white_brightness: "number.mini_dinosaur_egg_white_brightness",
+      colour_brightness: "number.mini_dinosaur_egg_colour_brightness",
+      colour_saturation: "number.mini_dinosaur_egg_colour_saturation",
+      star_brightness: "number.mini_dinosaur_egg_star_brightness",
+      volume: "number.mini_dinosaur_egg_speaker_volume",
+      mic_sensitivity: "number.mini_dinosaur_egg_mic_sensitivity",
+      sleep_timer: "number.mini_dinosaur_egg_sleep_timer",
+      play_pause: "button.mini_dinosaur_egg_play_pause",
+      previous_track: "button.mini_dinosaur_egg_previous_track",
+      next_track: "button.mini_dinosaur_egg_next_track",
+      cancel_sleep_timer: "button.mini_dinosaur_egg_cancel_sleep_timer",
+    };
+
+    const card = document.getElementById("demoCard");
+    card.setConfig({ title: "Mini Dinosaur Egg" });
+
+    function pushHass() {
+      const states = {};
+      for (const [key, eid] of Object.entries(ENTITIES)) {
+        states[eid] = {
+          entity_id: eid,
+          state: "on",
+          attributes: {
+            rs_kld10_address: ADDR,
+            rs_kld10_key: key,
+            ...(key === "ocean_wave" ? { ...sim } : {}),
+          },
+        };
+      }
+      card.hass = {
+        states,
+        callService(domain, service, data) {
+          const eid = data.entity_id || "";
+          const key = Object.keys(ENTITIES).find((k) => ENTITIES[k] === eid);
+
+          if (domain === "rs_kld10" && service === "set_dual_color") {
+            const [r, g, b, mode, eff] = DUAL_HEX[data.preset];
+            sim.master_power = true;
+            sim.ocean_power = true;
+            sim.rgb_switch = true;
+            sim.white_switch = mode === 1;
+            sim.rgb_color = [r, g, b];
+            sim.active_effect = eff;
+            logTx(`rs_kld10.set_dual_color(${data.preset})`, [0x5a, 0x04, r, g, b, mode]);
+          } else if (domain === "rs_kld10" && service === "set_preset_scene") {
+            sim.master_power = true;
+            sim.active_effect = data.scene;
+            logTx(`rs_kld10.set_preset_scene(${data.scene})`, [0x5a, 0x17, 0x02, 0x00]);
+          } else if (domain === "rs_kld10" && service === "set_custom_scene") {
+            sim.master_power = true;
+            sim.active_effect = "Custom Scene";
+            logTx(`rs_kld10.set_custom_scene(${data.colors.length} stops)`, [0x5a, 0x18, 0x06, data.laser_brightness || 80]);
+          } else if (key === "ocean_wave" && data.rgb_color) {
+            sim.master_power = true;
+            sim.ocean_power = true;
+            sim.rgb_switch = true;
+            sim.rgb_color = data.rgb_color;
+            sim.active_effect = null;
+            logTx("light.turn_on(rgb)", [0x5a, 0x04, ...data.rgb_color, 0x00]);
+          } else if (key === "master_power") {
+            sim.master_power = service === "turn_on";
+            logTx(`switch.${service}(master_power)`, [0x5a, 0x23, sim.master_power ? 1 : 0]);
+          } else if (key === "ocean_power") {
+            sim.ocean_power = service === "turn_on";
+            if (sim.ocean_power) sim.master_power = true;
+            logTx(`switch.${service}(ocean_power)`, [0x5a, 0x24, sim.ocean_power ? 1 : 0]);
+          } else if (key === "white_channel" || key === "colour_channel" || key === "star_laser") {
+            if (key === "white_channel") sim.white_switch = service === "turn_on";
+            if (key === "colour_channel") sim.rgb_switch = service === "turn_on";
+            if (key === "star_laser") sim.laser_switch = service === "turn_on";
+            const mask = (sim.white_switch ? 1 : 0) | (sim.rgb_switch ? 2 : 0) | (sim.laser_switch ? 4 : 0);
+            logTx(`${domain}.${service}(${key})`, [0x5a, 0x01, mask]);
+          } else if (key === "ocean_breathe") {
+            sim.ocean_breathe = service === "turn_on";
+            logTx(`switch.${service}(ocean_breathe)`, [0x5a, 0x08, 0x00, sim.ocean_breathe ? 1 : 0]);
+          } else if (key === "star_breathe") {
+            sim.star_breathe = service === "turn_on";
+            logTx(`switch.${service}(star_breathe)`, [0x5a, 0x08, 0x01, sim.star_breathe ? 1 : 0]);
+          } else if (key === "sound_reactive") {
+            sim.sound_reactive = service === "turn_on";
+            logTx(`switch.${service}(sound_reactive)`, [0x5a, 0x0c, sim.sound_reactive ? 1 : 0]);
+          } else if (key === "white_brightness") {
+            sim.white_brightness = data.value;
+            logTx("number.set_value(white_bri)", [0x5a, 0x03, data.value]);
+          } else if (key === "colour_brightness") {
+            sim.rgb_brightness = data.value;
+            logTx("number.set_value(rgb_bri)", [0x5a, 0x05, data.value]);
+          } else if (key === "colour_saturation") {
+            sim.rgb_saturation = data.value;
+            logTx("number.set_value(rgb_sat)", [0x5a, 0x06, 0x00, data.value]);
+          } else if (key === "star_brightness") {
+            sim.star_brightness = data.value;
+            logTx("number.set_value(star_bri)", [0x5a, 0x06, 0x01, data.value]);
+          } else if (key === "volume") {
+            sim.volume = data.value;
+            logTx("number.set_value(volume)", [0x5a, 0x0e, data.value]);
+          } else if (key === "mic_sensitivity") {
+            sim.mic_sensitivity = data.value;
+            logTx("number.set_value(mic_sens)", [0x5a, 0x0b, data.value]);
+          } else if (key === "sleep_timer") {
+            sim.sleep_timer_remaining_minutes = data.value;
+            logTx("number.set_value(sleep_timer)", [0x5a, 0x10, 0x01, Math.floor(data.value / 60), data.value % 60]);
+          } else if (key === "cancel_sleep_timer") {
+            sim.sleep_timer_remaining_minutes = 0;
+            logTx("button.press(cancel_timer)", [0x5a, 0x11]);
+          } else if (key === "wave_speed") {
+            const idx = ["Stop", "Slow", "Medium", "Fast"].indexOf(data.option);
+            sim.wave_speed = idx;
+            logTx(`select(${data.option})`, [0x5a, 0x07, idx]);
+          } else if (key === "audio_source") {
+            sim.white_noise_mode = data.option === "White Noise";
+            logTx(`select(${data.option})`, [0x5a, 0x26, sim.white_noise_mode ? 1 : 0]);
+          } else if (key === "loop_mode") {
+            sim.all_loop = data.option === "All Loop";
+            logTx(`select(${data.option})`, [0x5a, 0x28, sim.all_loop ? 1 : 0]);
+          } else if (key === "white_noise_track") {
+            const idx = Number(data.option.replace("Track ", "")) - 1;
+            sim.white_noise_mode = true;
+            sim.white_noise_track = idx;
+            sim.audio_playing = true;
+            logTx(`select(${data.option})`, [0x5a, 0x27, idx]);
+          } else if (key === "rhythm_scene") {
+            const idx = ["Rock", "Jazz", "Classical", "Ball Game", "Game"].indexOf(data.option);
+            sim.rhythm_scene = idx;
+            logTx(`select(${data.option})`, [0x5a, 0x0d, idx]);
+          } else if (key === "play_pause") {
+            sim.audio_playing = !sim.audio_playing;
+            logTx("button.press(play_pause)", [0x5a, 0x0a, 0x00]);
+          } else if (key === "previous_track") {
+            sim.audio_playing = true;
+            logTx("button.press(prev)", [0x5a, 0x0a, 0x01]);
+          } else if (key === "next_track") {
+            sim.audio_playing = true;
+            logTx("button.press(next)", [0x5a, 0x0a, 0x02]);
+          }
+          pushHass();
+        },
+      };
+    }
+
+    pushHass();
+    logTx("Initial BLE Status Sync", [0x5a, 0x22]);
+  </script>
+</body>
+</html>

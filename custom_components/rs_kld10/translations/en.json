@@ -1,0 +1,28 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Add RS-KLD10 Star Projector",
+        "description": "Connect to an RS-KLD10 ('Mini Dinosaur Egg') star projector via local Bluetooth or any active Home Assistant / ESPHome Bluetooth Proxy.\n\nDiscovered devices: {discovered}",
+        "data": {
+          "address": "Bluetooth MAC Address",
+          "name": "Device Name"
+        }
+      },
+      "bluetooth_confirm": {
+        "title": "Confirm RS-KLD10 Star Projector",
+        "description": "Found **{name}** (`{address}`). Add it to Home Assistant?",
+        "data": {
+          "name": "Device Name"
+        }
+      }
+    },
+    "error": {
+      "invalid_address": "Enter a valid Bluetooth MAC address (e.g. 58:42:00:01:4F:C0)."
+    },
+    "abort": {
+      "already_configured": "This RS-KLD10 projector is already configured."
+    }
+  }
+}
