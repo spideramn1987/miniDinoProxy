@@ -64,7 +64,15 @@ bluetooth_proxy:
 
 ## Adding the App-Emulating Dashboard Card
 
-Add a **Manual** card (or select **RS-KLD10 Star Projector Card** from the visual card picker):
+The **`custom:rs-kld10-card`** Lovelace card is **bundled and auto-registered** by this integration at `/rs_kld10/rs-kld10-card.js`—no separate HACS frontend download is needed.
+
+1. Click below to open **Dashboards** in your Home Assistant instance, edit any view, and click **+ Add Card → RS-KLD10 Star Projector Card** (or **Manual**):
+
+   [![Open your Home Assistant instance and show your dashboards.](https://my.home-assistant.io/badges/lovelace_dashboards.svg)](https://my.home-assistant.io/redirect/lovelace_dashboards/)
+
+   *(If you need to inspect or manually add `/rs_kld10/rs-kld10-card.js` as a JavaScript Module, open [Lovelace Resources](https://my.home-assistant.io/redirect/lovelace_resources/).)*
+
+2. Paste the YAML configuration:
 
 ```yaml
 type: custom:rs-kld10-card
