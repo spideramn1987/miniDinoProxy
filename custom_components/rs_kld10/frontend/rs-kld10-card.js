@@ -2,9 +2,60 @@
  * RS-KLD10 ("Mini Dinosaur Egg") App-Emulating Lovelace Dashboard Card
  * Emulates all 4 pages (Ocean Wave, Star, Music, Scene) and persistent controls
  * of the vendor Smart Night Light (com.zoqin.bolang / device_0_2) mobile app.
+ *
+ * Uses 100% self-contained inline vector SVGs so every icon renders crisply
+ * across Windows, Android, iOS, macOS, Linux, and wall-tablet WebViews.
  */
 
-const CARD_VERSION = "1.0.0";
+const CARD_VERSION = "1.0.1";
+
+const SVG_PATHS = {
+  power: `<path d="M12 3v9"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>`,
+  timer: `<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.6 1.6"/><path d="M9.5 2h5"/>`,
+  mic: `<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/><path d="M8.5 21h7"/>`,
+  close: `<path d="M18 6L6 18M6 6l12 12"/>`,
+  whiteBri: `<circle cx="11" cy="13" r="3.6"/><path d="M11 6v1.6M11 18.4V20M4 13h1.6M16.4 13H18M6.1 8.1l1.1 1.1M14.8 16.8l1.1 1.1M15.9 8.1l-1.1 1.1M7.2 16.8l-1.1 1.1"/><circle cx="19" cy="5.5" r="2.2" fill="currentColor" stroke="none"/>`,
+  rgbBri: `<circle cx="11" cy="13" r="3.6"/><path d="M11 6v1.6M11 18.4V20M4 13h1.6M16.4 13H18M6.1 8.1l1.1 1.1M14.8 16.8l1.1 1.1M15.9 8.1l-1.1 1.1M7.2 16.8l-1.1 1.1"/><circle cx="19" cy="5.5" r="2.4" stroke="#2ee58d" stroke-width="1.8"/>`,
+  saturation: `<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor" stroke="none"/>`,
+  waves: `<path d="M3 7.5c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/><path d="M3 12.5c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/><path d="M3 17.5c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/>`,
+  sparkles: `<path d="M11 3l1.8 4.7L17.5 9.5l-4.7 1.8L11 16l-1.8-4.7L4.5 9.5l4.7-1.8z"/><path d="M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/>`,
+  bluetooth: `<path d="M6.5 6.5l11 11L12 22.5v-21l5.5 5.5-11 11"/>`,
+  speaker: `<path d="M11 5L6 9H2.5v6H6l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.8 5.5a9.5 9.5 0 0 1 0 13"/>`,
+  volumeLow: `<path d="M11 5L6 9H2.5v6H6l5 4V5z"/><path d="M15.5 8.8a4.8 4.8 0 0 1 0 6.4"/>`,
+  repeatOne: `<path d="M17 2l3.5 3.5L17 9"/><path d="M3 11V9a3.5 3.5 0 0 1 3.5-3.5h14"/><path d="M7 22l-3.5-3.5L7 15"/><path d="M21 13v2a3.5 3.5 0 0 1-3.5 3.5h-14"/><path d="M11.2 10.2h1.3v4.6"/>`,
+  repeatAll: `<path d="M17 2l3.5 3.5L17 9"/><path d="M3 11V9a3.5 3.5 0 0 1 3.5-3.5h14"/><path d="M7 22l-3.5-3.5L7 15"/><path d="M21 13v2a3.5 3.5 0 0 1-3.5 3.5h-14"/>`,
+  playlist: `<path d="M14 17V5l6-1.5v3"/><circle cx="11.5" cy="17" r="2.5"/><path d="M3 6h7M3 10.5h7M3 15h4.5"/>`,
+  headphones: `<path d="M4 17v-5a8 8 0 0 1 16 0v5"/><rect x="2.5" y="14" width="3.5" height="6" rx="1.5"/><rect x="18" y="14" width="3.5" height="6" rx="1.5"/>`,
+  equalizer: `<path d="M5 20V10M10 20V4M15 20v-8M20 20V7"/>`,
+  prev: `<path d="M6 6v12"/><path d="M18 6l-9 6 9 6V6z" fill="currentColor"/>`,
+  play: `<path d="M8 5.2v13.6l11-6.8z" fill="currentColor" stroke="none"/>`,
+  pause: `<rect x="6.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="13.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/>`,
+  next: `<path d="M18 6v12"/><path d="M6 6l9 6-9 6V6z" fill="currentColor"/>`,
+  musicNote: `<path d="M9 18V6l10-2.5v12"/><circle cx="6.5" cy="18" r="2.6" fill="currentColor"/><circle cx="16.5" cy="15.5" r="2.6" fill="currentColor"/>`,
+  rain: `<path d="M7 15.5h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.2 6.3 3.8 3.8 0 0 0 7 15.5z"/><path d="M8.5 18.2l-1 2.4M12.5 18.2l-1 2.4M16.5 18.2l-1 2.4"/>`,
+  moon: `<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>`,
+  bird: `<path d="M3 13c3.5-3 7-2.5 9.5.5 2-3.5 5.5-4.5 8.5-2.5-2.2 2.5-4.5 5.5-9 6.5-3.5.8-6.5-.8-9-4.5z"/>`,
+  droplet: `<path d="M12 3.5c0 0-6.5 7.1-6.5 11.5a6.5 6.5 0 0 0 13 0C18.5 10.6 12 3.5 12 3.5z"/>`,
+  flame: `<path d="M12 3c2.5 3.5 5.5 6.2 5.5 10.2a5.5 5.5 0 0 1-11 0c0-2.6 1.4-4.8 3-6.7.3 1.8 1.2 2.8 2.2 3.2-.3-2.3.5-4.7 2.3-6.7z"/>`,
+  bolt: `<path d="M13 2L4.5 13.5H12L11 22l8.5-11.5H12L13 2z"/>`,
+  sun: `<path d="M4 17h16"/><path d="M7 17a5 5 0 0 1 10 0"/><path d="M12 6v2.5M5.6 9.6l1.8 1.8M18.4 9.6l-1.8 1.8"/><path d="M6 20.5h12"/>`,
+  cloud: `<path d="M6.5 18h11a4.2 4.2 0 0 0 .5-8.37A5.8 5.8 0 0 0 6.8 8.3 4 4 0 0 0 6.5 18z"/>`,
+  tree: `<path d="M12 3L6 11h3.5L5.5 17h13l-4-6H18L12 3z"/><path d="M12 17v4"/>`,
+  leaf: `<path d="M19.5 4.5c-7.5 0-13 4.5-14 12 7.5-1 12-6.5 14-12z"/><path d="M5.5 16.5L13 10"/>`,
+  flower: `<circle cx="12" cy="12" r="2.3"/><circle cx="12" cy="6.8" r="2.4"/><circle cx="16.8" cy="10.2" r="2.4"/><circle cx="15" cy="15.8" r="2.4"/><circle cx="9" cy="15.8" r="2.4"/><circle cx="7.2" cy="10.2" r="2.4"/>`,
+  snowflake: `<path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/><path d="M10 5l2 2 2-2M10 19l2-2 2 2"/>`,
+  heart: `<path d="M12 20.5s-7.5-4.7-7.5-10.3a4.3 4.3 0 0 1 7.5-2.8 4.3 4.3 0 0 1 7.5 2.8c0 5.6-7.5 10.3-7.5 10.3z"/>`,
+  palette: `<circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10" r="1.2" fill="currentColor"/><circle cx="12.5" cy="8.2" r="1.2" fill="currentColor"/><circle cx="15.5" cy="10.8" r="1.2" fill="currentColor"/>`,
+  orb: `<circle cx="12" cy="12" r="7.5"/><path d="M9 9.5a3.5 3.5 0 0 1 4-1"/>`,
+  trophy: `<path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4.5a2.5 2.5 0 0 0 2.5 3M17 6h2.5A2.5 2.5 0 0 1 17 9"/><path d="M12 14v4M8.5 20h7"/>`,
+  gift: `<rect x="4" y="9" width="16" height="11" rx="1.5"/><path d="M12 9v11M4 13h16"/><path d="M12 9C9.5 9 8 7.5 8 6s1.8-2 4 1c2.2-3 4-2.5 4-1s-1.5 3-4 3z"/>`,
+  rocket: `<path d="M12 3c3.5 2.5 5 6.5 4.5 11.5L12 17l-4.5-2.5C7 9.5 8.5 5.5 12 3z"/><circle cx="12" cy="10" r="1.8"/><path d="M7.5 13.5L5 16.5l2.5.5M16.5 13.5l2.5 3-2.5.5"/>`,
+};
+
+function svgIcon(name, size = 20) {
+  const body = SVG_PATHS[name] || SVG_PATHS.sparkles;
+  return `<svg class="v-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+}
 
 const DUAL_CHIPS = [
   { id: "RB", label: "R B", effect: "Dual: RB", bg: "linear-gradient(135deg, #ff1744 0%, #2979ff 100%)" },
@@ -17,82 +68,82 @@ const DUAL_CHIPS = [
 
 const SCENE_CATALOG = {
   Passion: [
-    { idx: 0, name: "Single colors", key: "Passion: Single colors", grad: "radial-gradient(circle at 30% 30%, #ff5252, #b71c1c)", icon: "🔴" },
-    { idx: 1, name: "Mixed colors", key: "Passion: Mixed colors", grad: "linear-gradient(135deg, #ff4081, #7c4dff, #00e5ff)", icon: "🎨" },
-    { idx: 2, name: "Multi-colors", key: "Passion: Multi-colors", grad: "conic-gradient(#ff1744, #ffea00, #00e676, #2979ff, #d500f9, #ff1744)", icon: "🌈" },
+    { idx: 0, name: "Single colors", key: "Passion: Single colors", grad: "radial-gradient(circle at 30% 30%, #ff5252, #b71c1c)", icon: "orb" },
+    { idx: 1, name: "Mixed colors", key: "Passion: Mixed colors", grad: "linear-gradient(135deg, #ff4081, #7c4dff, #00e5ff)", icon: "palette" },
+    { idx: 2, name: "Multi-colors", key: "Passion: Multi-colors", grad: "conic-gradient(#ff1744, #ffea00, #00e676, #2979ff, #d500f9, #ff1744)", icon: "sparkles" },
   ],
   Nature: [
-    { idx: 0, name: "Spring", key: "Nature: Spring", grad: "linear-gradient(160deg, #ff9a9e 0%, #a8e063 100%)", icon: "🌸" },
-    { idx: 1, name: "Summer", key: "Nature: Summer", grad: "linear-gradient(160deg, #4facfe 0%, #00f2fe 55%, #43e97b 100%)", icon: "🌴" },
-    { idx: 2, name: "Autumn", key: "Nature: Autumn", grad: "linear-gradient(160deg, #f83600 0%, #f9d423 100%)", icon: "🍁" },
-    { idx: 3, name: "Winter", key: "Nature: Winter", grad: "linear-gradient(160deg, #e0eafc 0%, #6dd5ed 55%, #2193b0 100%)", icon: "❄️" },
-    { idx: 4, name: "Coral red", key: "Nature: Coral red", grad: "radial-gradient(circle at 35% 30%, #ff8a65, #d84315)", icon: "🪸" },
-    { idx: 5, name: "Tangerine", key: "Nature: Tangerine", grad: "radial-gradient(circle at 35% 30%, #ffb74d, #ef6c00)", icon: "🍊" },
-    { idx: 6, name: "Light yellow", key: "Nature: Light yellow", grad: "radial-gradient(circle at 35% 30%, #fff59d, #fbc02d)", icon: "🌼" },
-    { idx: 7, name: "Emerald", key: "Nature: Emerald", grad: "radial-gradient(circle at 35% 30%, #69f0ae, #00897b)", icon: "🌿" },
-    { idx: 8, name: "Aquamarine", key: "Nature: Aquamarine", grad: "radial-gradient(circle at 35% 30%, #84ffff, #00acc1)", icon: "💧" },
-    { idx: 9, name: "Dodger blue", key: "Nature: Dodger blue", grad: "radial-gradient(circle at 35% 30%, #82b1ff, #1565c0)", icon: "🌌" },
-    { idx: 10, name: "Violet", key: "Nature: Violet", grad: "radial-gradient(circle at 35% 30%, #ea80fc, #6a1b9a)", icon: "🔮" },
+    { idx: 0, name: "Spring", key: "Nature: Spring", grad: "linear-gradient(160deg, #ff9a9e 0%, #a8e063 100%)", icon: "flower" },
+    { idx: 1, name: "Summer", key: "Nature: Summer", grad: "linear-gradient(160deg, #4facfe 0%, #00f2fe 55%, #43e97b 100%)", icon: "sun" },
+    { idx: 2, name: "Autumn", key: "Nature: Autumn", grad: "linear-gradient(160deg, #f83600 0%, #f9d423 100%)", icon: "leaf" },
+    { idx: 3, name: "Winter", key: "Nature: Winter", grad: "linear-gradient(160deg, #e0eafc 0%, #6dd5ed 55%, #2193b0 100%)", icon: "snowflake" },
+    { idx: 4, name: "Coral red", key: "Nature: Coral red", grad: "radial-gradient(circle at 35% 30%, #ff8a65, #d84315)", icon: "orb" },
+    { idx: 5, name: "Tangerine", key: "Nature: Tangerine", grad: "radial-gradient(circle at 35% 30%, #ffb74d, #ef6c00)", icon: "orb" },
+    { idx: 6, name: "Light yellow", key: "Nature: Light yellow", grad: "radial-gradient(circle at 35% 30%, #fff59d, #fbc02d)", icon: "sun" },
+    { idx: 7, name: "Emerald", key: "Nature: Emerald", grad: "radial-gradient(circle at 35% 30%, #69f0ae, #00897b)", icon: "leaf" },
+    { idx: 8, name: "Aquamarine", key: "Nature: Aquamarine", grad: "radial-gradient(circle at 35% 30%, #84ffff, #00acc1)", icon: "droplet" },
+    { idx: 9, name: "Dodger blue", key: "Nature: Dodger blue", grad: "radial-gradient(circle at 35% 30%, #82b1ff, #1565c0)", icon: "waves" },
+    { idx: 10, name: "Violet", key: "Nature: Violet", grad: "radial-gradient(circle at 35% 30%, #ea80fc, #6a1b9a)", icon: "sparkles" },
   ],
   Medley: [
-    { idx: 0, name: "Dynamic", key: "Medley: Dynamic", grad: "linear-gradient(135deg, #00c6ff, #f7971e, #ffd200)", icon: "⚡" },
-    { idx: 1, name: "Prairie", key: "Medley: Prairie", grad: "linear-gradient(180deg, #56ccf2 0%, #56ab2f 60%, #a8e063 100%)", icon: "🌾" },
-    { idx: 2, name: "Multi-colors", key: "Medley: Multi-colors", grad: "conic-gradient(#ff1744, #ff9100, #ffee00, #00e676, #00b0ff, #d500f9, #ff1744)", icon: "🎡" },
-    { idx: 3, name: "Splendid", key: "Medley: Splendid", grad: "linear-gradient(135deg, #f6d365 0%, #fda085 50%, #a18cd1 100%)", icon: "✨" },
-    { idx: 4, name: "Gorgeous", key: "Medley: Gorgeous", grad: "linear-gradient(135deg, #fbc2eb 0%, #a6c1ee 50%, #f5576c 100%)", icon: "💫" },
-    { idx: 5, name: "Blue Sky", key: "Medley: Blue Sky", grad: "linear-gradient(180deg, #2193b0 0%, #6dd5ed 65%, #ffffff 100%)", icon: "☁️" },
-    { idx: 6, name: "Sunrise", key: "Medley: Sunrise", grad: "linear-gradient(180deg, #1e3c72 0%, #f3904f 65%, #ffd200 100%)", icon: "🌅" },
-    { idx: 7, name: "Sunset", key: "Medley: Sunset", grad: "linear-gradient(180deg, #3b1d5e 0%, #ff512f 55%, #f09819 100%)", icon: "🌇" },
-    { idx: 8, name: "Ocean", key: "Medley: Ocean", grad: "linear-gradient(180deg, #005c97 0%, #00d2ff 70%, #a8ff78 100%)", icon: "🌊" },
-    { idx: 9, name: "Forest", key: "Medley: Forest", grad: "linear-gradient(160deg, #134e5e 0%, #71b280 100%)", icon: "🌲" },
-    { idx: 10, name: "Campfire", key: "Medley: Campfire", grad: "radial-gradient(circle at 50% 65%, #ffea00, #ff3d00, #3e1008)", icon: "🔥" },
-    { idx: 11, name: "Strobe", key: "Medley: Strobe", grad: "repeating-linear-gradient(45deg, #ffffff 0 8px, #111936 8px 16px)", icon: "💥" },
-    { idx: 12, name: "Flash", key: "Medley: Flash", grad: "radial-gradient(circle, #ffffff 0%, #00e5ff 45%, #1a237e 100%)", icon: "🌟" },
-    { idx: 13, name: "Breathe", key: "Medley: Breathe", grad: "radial-gradient(circle, #69f0ae 0%, #00b0ff 55%, #0d1b3e 100%)", icon: "🌬️" },
-    { idx: 14, name: "Dreamlike", key: "Medley: Dreamlike", grad: "linear-gradient(135deg, #a18cd1 0%, #fbc2eb 50%, #8fd3f4 100%)", icon: "🦄" },
-    { idx: 15, name: "Mediterranean", key: "Medley: Mediterranean", grad: "linear-gradient(160deg, #0072ff 0%, #00c6ff 60%, #f5f7fa 100%)", icon: "🏝️" },
-    { idx: 16, name: "Flashing", key: "Medley: Flashing", grad: "linear-gradient(135deg, #ff00cc 0%, #333399 50%, #00ffcc 100%)", icon: "🎆" },
-    { idx: 17, name: "Romance", key: "Medley: Romance", grad: "linear-gradient(135deg, #ff758c 0%, #ff7eb3 55%, #7b1fa2 100%)", icon: "💞" },
-    { idx: 18, name: "Passion", key: "Medley: Passion", grad: "linear-gradient(135deg, #ff0844 0%, #ffb199 100%)", icon: "❤️‍🔥" },
-    { idx: 19, name: "Soft", key: "Medley: Soft", grad: "linear-gradient(135deg, #ffecd2 0%, #fcb69f 100%)", icon: "🕯️" },
-    { idx: 20, name: "Peace", key: "Medley: Peace", grad: "linear-gradient(135deg, #89f7fe 0%, #66a6ff 100%)", icon: "🕊️" },
-    { idx: 21, name: "Leisure", key: "Medley: Leisure", grad: "linear-gradient(135deg, #96fbc4 0%, #f9f586 100%)", icon: "🍃" },
+    { idx: 0, name: "Dynamic", key: "Medley: Dynamic", grad: "linear-gradient(135deg, #00c6ff, #f7971e, #ffd200)", icon: "bolt" },
+    { idx: 1, name: "Prairie", key: "Medley: Prairie", grad: "linear-gradient(180deg, #56ccf2 0%, #56ab2f 60%, #a8e063 100%)", icon: "leaf" },
+    { idx: 2, name: "Multi-colors", key: "Medley: Multi-colors", grad: "conic-gradient(#ff1744, #ff9100, #ffee00, #00e676, #00b0ff, #d500f9, #ff1744)", icon: "palette" },
+    { idx: 3, name: "Splendid", key: "Medley: Splendid", grad: "linear-gradient(135deg, #f6d365 0%, #fda085 50%, #a18cd1 100%)", icon: "sparkles" },
+    { idx: 4, name: "Gorgeous", key: "Medley: Gorgeous", grad: "linear-gradient(135deg, #fbc2eb 0%, #a6c1ee 50%, #f5576c 100%)", icon: "sparkles" },
+    { idx: 5, name: "Blue Sky", key: "Medley: Blue Sky", grad: "linear-gradient(180deg, #2193b0 0%, #6dd5ed 65%, #ffffff 100%)", icon: "cloud" },
+    { idx: 6, name: "Sunrise", key: "Medley: Sunrise", grad: "linear-gradient(180deg, #1e3c72 0%, #f3904f 65%, #ffd200 100%)", icon: "sun" },
+    { idx: 7, name: "Sunset", key: "Medley: Sunset", grad: "linear-gradient(180deg, #3b1d5e 0%, #ff512f 55%, #f09819 100%)", icon: "sun" },
+    { idx: 8, name: "Ocean", key: "Medley: Ocean", grad: "linear-gradient(180deg, #005c97 0%, #00d2ff 70%, #a8ff78 100%)", icon: "waves" },
+    { idx: 9, name: "Forest", key: "Medley: Forest", grad: "linear-gradient(160deg, #134e5e 0%, #71b280 100%)", icon: "tree" },
+    { idx: 10, name: "Campfire", key: "Medley: Campfire", grad: "radial-gradient(circle at 50% 65%, #ffea00, #ff3d00, #3e1008)", icon: "flame" },
+    { idx: 11, name: "Strobe", key: "Medley: Strobe", grad: "repeating-linear-gradient(45deg, #ffffff 0 8px, #111936 8px 16px)", icon: "bolt" },
+    { idx: 12, name: "Flash", key: "Medley: Flash", grad: "radial-gradient(circle, #ffffff 0%, #00e5ff 45%, #1a237e 100%)", icon: "sparkles" },
+    { idx: 13, name: "Breathe", key: "Medley: Breathe", grad: "radial-gradient(circle, #69f0ae 0%, #00b0ff 55%, #0d1b3e 100%)", icon: "waves" },
+    { idx: 14, name: "Dreamlike", key: "Medley: Dreamlike", grad: "linear-gradient(135deg, #a18cd1 0%, #fbc2eb 50%, #8fd3f4 100%)", icon: "moon" },
+    { idx: 15, name: "Mediterranean", key: "Medley: Mediterranean", grad: "linear-gradient(160deg, #0072ff 0%, #00c6ff 60%, #f5f7fa 100%)", icon: "waves" },
+    { idx: 16, name: "Flashing", key: "Medley: Flashing", grad: "linear-gradient(135deg, #ff00cc 0%, #333399 50%, #00ffcc 100%)", icon: "bolt" },
+    { idx: 17, name: "Romance", key: "Medley: Romance", grad: "linear-gradient(135deg, #ff758c 0%, #ff7eb3 55%, #7b1fa2 100%)", icon: "heart" },
+    { idx: 18, name: "Passion", key: "Medley: Passion", grad: "linear-gradient(135deg, #ff0844 0%, #ffb199 100%)", icon: "flame" },
+    { idx: 19, name: "Soft", key: "Medley: Soft", grad: "linear-gradient(135deg, #ffecd2 0%, #fcb69f 100%)", icon: "moon" },
+    { idx: 20, name: "Peace", key: "Medley: Peace", grad: "linear-gradient(135deg, #89f7fe 0%, #66a6ff 100%)", icon: "bird" },
+    { idx: 21, name: "Leisure", key: "Medley: Leisure", grad: "linear-gradient(135deg, #96fbc4 0%, #f9f586 100%)", icon: "leaf" },
   ],
   Festival: [
-    { idx: 0, name: "Birthday", key: "Festival: Birthday", grad: "linear-gradient(135deg, #ff9a9e 0%, #fecfef 55%, #f6d365 100%)", icon: "🎂" },
-    { idx: 1, name: "Anniversary", key: "Festival: Anniversary", grad: "linear-gradient(135deg, #e52d27 0%, #b31217 100%)", icon: "💍" },
-    { idx: 2, name: "Independent", key: "Festival: Independent", grad: "linear-gradient(135deg, #d32f2f 0%, #ffffff 50%, #1976d2 100%)", icon: "🎇" },
-    { idx: 3, name: "Victory", key: "Festival: Victory", grad: "linear-gradient(135deg, #f7971e 0%, #ffd200 100%)", icon: "🏆" },
-    { idx: 4, name: "Easter", key: "Festival: Easter", grad: "linear-gradient(135deg, #84fab0 0%, #8fd3f4 55%, #fccb90 100%)", icon: "🥚" },
-    { idx: 5, name: "Halloween", key: "Festival: Halloween", grad: "linear-gradient(135deg, #ff6f00 0%, #4a148c 75%, #120024 100%)", icon: "🎃" },
-    { idx: 6, name: "Christmas", key: "Festival: Christmas", grad: "linear-gradient(135deg, #1b5e20 0%, #00e676 48%, #d50000 100%)", icon: "🎄" },
-    { idx: 7, name: "Valentine", key: "Festival: Valentine", grad: "linear-gradient(135deg, #ff0844 0%, #ff758c 65%, #ffb199 100%)", icon: "💘" },
-    { idx: 8, name: "Thanksgiving", key: "Festival: Thanksgiving", grad: "linear-gradient(135deg, #d84315 0%, #ffb300 100%)", icon: "🍂" },
+    { idx: 0, name: "Birthday", key: "Festival: Birthday", grad: "linear-gradient(135deg, #ff9a9e 0%, #fecfef 55%, #f6d365 100%)", icon: "gift" },
+    { idx: 1, name: "Anniversary", key: "Festival: Anniversary", grad: "linear-gradient(135deg, #e52d27 0%, #b31217 100%)", icon: "heart" },
+    { idx: 2, name: "Independent", key: "Festival: Independent", grad: "linear-gradient(135deg, #d32f2f 0%, #ffffff 50%, #1976d2 100%)", icon: "sparkles" },
+    { idx: 3, name: "Victory", key: "Festival: Victory", grad: "linear-gradient(135deg, #f7971e 0%, #ffd200 100%)", icon: "trophy" },
+    { idx: 4, name: "Easter", key: "Festival: Easter", grad: "linear-gradient(135deg, #84fab0 0%, #8fd3f4 55%, #fccb90 100%)", icon: "flower" },
+    { idx: 5, name: "Halloween", key: "Festival: Halloween", grad: "linear-gradient(135deg, #ff6f00 0%, #4a148c 75%, #120024 100%)", icon: "moon" },
+    { idx: 6, name: "Christmas", key: "Festival: Christmas", grad: "linear-gradient(135deg, #1b5e20 0%, #00e676 48%, #d50000 100%)", icon: "tree" },
+    { idx: 7, name: "Valentine", key: "Festival: Valentine", grad: "linear-gradient(135deg, #ff0844 0%, #ff758c 65%, #ffb199 100%)", icon: "heart" },
+    { idx: 8, name: "Thanksgiving", key: "Festival: Thanksgiving", grad: "linear-gradient(135deg, #d84315 0%, #ffb300 100%)", icon: "leaf" },
   ],
   Theme: [
-    { idx: 0, name: "Romance", key: "Theme: Romance", grad: "linear-gradient(135deg, #f953c6 0%, #b91d73 100%)", icon: "🌹" },
-    { idx: 1, name: "Gallop", key: "Theme: Gallop", grad: "linear-gradient(135deg, #00b09b 0%, #96c93d 55%, #00e5ff 100%)", icon: "🐎" },
-    { idx: 2, name: "Motivated", key: "Theme: Motivated", grad: "linear-gradient(135deg, #f12711 0%, #f5af19 100%)", icon: "🚀" },
+    { idx: 0, name: "Romance", key: "Theme: Romance", grad: "linear-gradient(135deg, #f953c6 0%, #b91d73 100%)", icon: "heart" },
+    { idx: 1, name: "Gallop", key: "Theme: Gallop", grad: "linear-gradient(135deg, #00b09b 0%, #96c93d 55%, #00e5ff 100%)", icon: "bolt" },
+    { idx: 2, name: "Motivated", key: "Theme: Motivated", grad: "linear-gradient(135deg, #f12711 0%, #f5af19 100%)", icon: "rocket" },
   ],
 };
 
 const WHITE_NOISE_TRACKS = [
-  { idx: 0, option: "Track 1", label: "Track 1 · Rainstorm", icon: "🌧️" },
-  { idx: 1, option: "Track 2", label: "Track 2 · Ocean Tide", icon: "🌊" },
-  { idx: 2, option: "Track 3", label: "Track 3 · Summer Night", icon: "🦗" },
-  { idx: 3, option: "Track 4", label: "Track 4 · Forest Birds", icon: "🐦" },
-  { idx: 4, option: "Track 5", label: "Track 5 · Flowing Brook", icon: "💧" },
-  { idx: 5, option: "Track 6", label: "Track 6 · Campfire Crackling", icon: "🔥" },
-  { idx: 6, option: "Track 7", label: "Track 7 · Thunder & Rain", icon: "⛈️" },
-  { idx: 7, option: "Track 8", label: "Track 8 · Cradle Lullaby", icon: "🌙" },
+  { idx: 0, option: "Track 1", label: "Track 1 - Rainstorm", icon: "rain" },
+  { idx: 1, option: "Track 2", label: "Track 2 - Ocean Tide", icon: "waves" },
+  { idx: 2, option: "Track 3", label: "Track 3 - Summer Night", icon: "moon" },
+  { idx: 3, option: "Track 4", label: "Track 4 - Forest Birds", icon: "bird" },
+  { idx: 4, option: "Track 5", label: "Track 5 - Flowing Brook", icon: "droplet" },
+  { idx: 5, option: "Track 6", label: "Track 6 - Campfire", icon: "flame" },
+  { idx: 6, option: "Track 7", label: "Track 7 - Thunder & Rain", icon: "bolt" },
+  { idx: 7, option: "Track 8", label: "Track 8 - Cradle Lullaby", icon: "musicNote" },
 ];
 
 const RHYTHM_SCENES = [
-  { idx: 0, option: "Rock", icon: "🎸" },
-  { idx: 1, option: "Jazz", icon: "🎷" },
-  { idx: 2, option: "Classical", icon: "🎻" },
-  { idx: 3, option: "Ball Game", icon: "🏟️" },
-  { idx: 4, option: "Game", icon: "🎮" },
+  { idx: 0, option: "Rock", icon: "bolt" },
+  { idx: 1, option: "Jazz", icon: "musicNote" },
+  { idx: 2, option: "Classical", icon: "playlist" },
+  { idx: 3, option: "Ball Game", icon: "trophy" },
+  { idx: 4, option: "Game", icon: "equalizer" },
 ];
 
 const WAVE_SPEEDS = ["Stop", "Slow", "Medium", "Fast"];
@@ -137,7 +188,7 @@ class RSKLD10Card extends HTMLElement {
     this._hass = null;
     this._activePage = 0;
     this._sceneCategory = "Medley";
-    this._activeModal = null; // 'timer' | 'tracks' | 'sensitivity' | 'rhythm' | 'custom_scene' | null
+    this._activeModal = null;
     this._toastMsg = "";
     this._toastTimer = null;
     this._draggingWheel = false;
@@ -255,9 +306,6 @@ class RSKLD10Card extends HTMLElement {
     }
   }
 
-  /**
-   * Resolve all sibling entity IDs and unified projector state for the target RS-KLD10.
-   */
   _resolveDevice() {
     const states = (this._hass && this._hass.states) || {};
     let targetAddress = (this._config.address || "").toUpperCase() || null;
@@ -300,7 +348,6 @@ class RSKLD10Card extends HTMLElement {
         }
       }
     } else if (this._config.entity) {
-      // Prefix-based fallback if custom attributes are absent
       const base = this._config.entity
         .replace(/^light\./, "")
         .replace(/_ocean_wave$/, "");
@@ -368,7 +415,8 @@ class RSKLD10Card extends HTMLElement {
       ocean_breathe: Boolean(attrs.ocean_breathe ?? false),
       star_breathe: Boolean(attrs.star_breathe ?? false),
       wave_speed: Number(attrs.wave_speed ?? 2),
-      wave_speed_name: attrs.wave_speed_name || WAVE_SPEEDS[Number(attrs.wave_speed ?? 2)] || "Medium",
+      wave_speed_name:
+        attrs.wave_speed_name || WAVE_SPEEDS[Number(attrs.wave_speed ?? 2)] || "Medium",
       sound_reactive: Boolean(attrs.sound_reactive ?? false),
       audio_playing: Boolean(attrs.audio_playing ?? false),
       mic_sensitivity: Number(attrs.mic_sensitivity ?? 50),
@@ -451,6 +499,12 @@ class RSKLD10Card extends HTMLElement {
           user-select: none;
           -webkit-user-select: none;
         }
+        .v-icon {
+          display: inline-block;
+          vertical-align: middle;
+          flex-shrink: 0;
+          pointer-events: none;
+        }
         ha-card, .card-shell {
           position: relative;
           overflow: hidden;
@@ -503,8 +557,8 @@ class RSKLD10Card extends HTMLElement {
         .timer-pill {
           display: none;
           align-items: center;
-          gap: 4px;
-          padding: 3px 9px;
+          gap: 5px;
+          padding: 4px 10px;
           border-radius: 999px;
           font-size: 0.73rem;
           font-weight: 600;
@@ -573,7 +627,6 @@ class RSKLD10Card extends HTMLElement {
           box-shadow: inset 0 0 0 1px rgba(46, 229, 141, 0.4);
         }
 
-        /* Content viewport dims to 0.80 when Master Power is off, matching APK */
         .viewport {
           transition: opacity 0.25s ease, filter 0.25s ease;
           min-height: 392px;
@@ -677,6 +730,7 @@ class RSKLD10Card extends HTMLElement {
           justify-content: center;
           cursor: pointer;
           transition: all 0.2s ease;
+          padding: 0;
         }
         .subpower-btn.on {
           background: var(--mint);
@@ -773,9 +827,10 @@ class RSKLD10Card extends HTMLElement {
           opacity: 0.36;
         }
         .slider-icon {
-          font-size: 1.05rem;
-          text-align: center;
-          color: rgba(225, 236, 255, 0.82);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          color: rgba(225, 236, 255, 0.85);
         }
         .slider-val {
           font-size: 0.74rem;
@@ -960,10 +1015,13 @@ class RSKLD10Card extends HTMLElement {
           box-shadow: 0 8px 24px rgba(0, 140, 255, 0.45);
           text-align: center;
           padding: 8px;
+          color: #ffffff;
         }
         .music-core-icon {
-          font-size: 2.1rem;
-          line-height: 1;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          height: 40px;
         }
         .music-core-sub {
           font-size: 0.67rem;
@@ -992,14 +1050,14 @@ class RSKLD10Card extends HTMLElement {
           border: none;
           background: transparent;
           color: var(--text-muted);
-          width: 31px;
+          width: 32px;
           height: 26px;
           border-radius: 999px;
           cursor: pointer;
-          font-size: 0.82rem;
           display: flex;
           align-items: center;
           justify-content: center;
+          padding: 0;
         }
         .cap-opt.active {
           background: #2b7bff;
@@ -1023,7 +1081,7 @@ class RSKLD10Card extends HTMLElement {
           display: flex;
           align-items: center;
           justify-content: center;
-          font-size: 0.92rem;
+          padding: 0;
         }
         .mini-tool-btn:hover {
           border-color: var(--mint);
@@ -1040,9 +1098,11 @@ class RSKLD10Card extends HTMLElement {
           background: none;
           border: none;
           color: #e2ecff;
-          font-size: 1.35rem;
           cursor: pointer;
           padding: 6px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
         }
         .play-btn {
           width: 52px;
@@ -1051,12 +1111,12 @@ class RSKLD10Card extends HTMLElement {
           border: 1.5px solid rgba(255, 255, 255, 0.35);
           background: rgba(255, 255, 255, 0.08);
           color: #ffffff;
-          font-size: 1.25rem;
           cursor: pointer;
           display: flex;
           align-items: center;
           justify-content: center;
           transition: all 0.2s ease;
+          padding: 0;
         }
         .play-btn.playing {
           background: var(--mint);
@@ -1073,7 +1133,8 @@ class RSKLD10Card extends HTMLElement {
           background: none;
           border: none;
           color: #dce7ff;
-          font-size: 1.3rem;
+          font-size: 1.35rem;
+          font-weight: 500;
           cursor: pointer;
           padding: 2px 10px;
         }
@@ -1108,6 +1169,9 @@ class RSKLD10Card extends HTMLElement {
         }
         .custom-chip {
           flex: 0 0 auto;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
           padding: 5px 11px;
           border-radius: 999px;
           background: rgba(255, 255, 255, 0.09);
@@ -1164,10 +1228,14 @@ class RSKLD10Card extends HTMLElement {
           display: flex;
           align-items: center;
           justify-content: center;
-          font-size: 1.4rem;
-          border: 2px solid rgba(255, 255, 255, 0.2);
+          color: #ffffff;
+          filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+          border: 2px solid rgba(255, 255, 255, 0.24);
           box-shadow: 0 6px 14px rgba(0, 0, 0, 0.35);
           transition: transform 0.16s ease, box-shadow 0.16s ease;
+        }
+        .scene-disc svg {
+          filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.55));
         }
         .scene-card:hover .scene-disc {
           transform: translateY(-2px) scale(1.04);
@@ -1202,17 +1270,16 @@ class RSKLD10Card extends HTMLElement {
           border: 1.5px solid rgba(255, 255, 255, 0.25);
           background: rgba(255, 255, 255, 0.06);
           color: #dce7ff;
-          font-size: 1.15rem;
           cursor: pointer;
           display: flex;
           align-items: center;
           justify-content: center;
           transition: all 0.2s ease;
+          padding: 0;
         }
         .dock-btn.power-main {
           width: 52px;
           height: 52px;
-          font-size: 1.3rem;
         }
         .dock-btn.active {
           background: var(--mint);
@@ -1221,7 +1288,7 @@ class RSKLD10Card extends HTMLElement {
           box-shadow: 0 0 18px var(--mint-glow);
         }
 
-        /* Bottom Sheet Modal for Lullaby / Sensitivity / Rhythm / Sleep Timer / Custom Scene */
+        /* Bottom Sheet Modal */
         .modal-backdrop {
           display: none;
           position: absolute;
@@ -1257,8 +1324,11 @@ class RSKLD10Card extends HTMLElement {
           background: none;
           border: none;
           color: var(--text-muted);
-          font-size: 1.2rem;
           cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 4px;
         }
         .option-list {
           display: grid;
@@ -1376,7 +1446,7 @@ class RSKLD10Card extends HTMLElement {
             </div>
           </div>
           <button class="timer-pill" id="timerBadge" title="Sleep Timer Remaining">
-            ⏱ <span id="timerBadgeText">0m</span>
+            ${svgIcon("timer", 14)} <span id="timerBadgeText">0m</span>
           </button>
         </div>
 
@@ -1410,7 +1480,7 @@ class RSKLD10Card extends HTMLElement {
               </div>
 
               <div class="side-toggles">
-                <button class="subpower-btn" id="btnOceanPower" title="Ocean Wave Power">⏻</button>
+                <button class="subpower-btn" id="btnOceanPower" title="Ocean Wave Power">${svgIcon("power", 20)}</button>
                 <div class="toggle-item">
                   <button class="pill-switch" id="swWhite"></button>
                   <span class="toggle-label">White</span>
@@ -1435,24 +1505,24 @@ class RSKLD10Card extends HTMLElement {
 
             <div class="slider-group">
               <div class="slider-row" id="rowWhiteBri">
-                <span class="slider-icon" title="White Brightness">☀️</span>
+                <span class="slider-icon" title="White Brightness">${svgIcon("whiteBri", 21)}</span>
                 <input type="range" id="slWhiteBri" min="1" max="100" value="100" />
                 <span class="slider-val" id="valWhiteBri">100%</span>
               </div>
               <div class="slider-row" id="rowRgbBri">
-                <span class="slider-icon" title="Colour Brightness">🔆</span>
+                <span class="slider-icon" title="Colour Brightness">${svgIcon("rgbBri", 21)}</span>
                 <input type="range" id="slRgbBri" min="1" max="100" value="100" />
                 <span class="slider-val" id="valRgbBri">100%</span>
               </div>
               <div class="slider-row" id="rowRgbSat">
-                <span class="slider-icon" title="Colour Saturation">◐</span>
+                <span class="slider-icon" title="Colour Saturation">${svgIcon("saturation", 19)}</span>
                 <input type="range" id="slRgbSat" min="1" max="100" value="100" />
                 <span class="slider-val" id="valRgbSat">100%</span>
               </div>
             </div>
 
             <div class="speed-row">
-              <span class="slider-icon" title="Ocean Wave Rotation Speed">≋</span>
+              <span class="slider-icon" title="Ocean Wave Rotation Speed">${svgIcon("waves", 20)}</span>
               <div class="speed-track" id="speedTrack">
                 ${WAVE_SPEEDS.map(
                   (label, idx) => `
@@ -1472,7 +1542,7 @@ class RSKLD10Card extends HTMLElement {
                 <div class="star-field" id="starField"></div>
               </div>
               <div class="side-toggles">
-                <button class="subpower-btn" id="btnStarPower" title="Star Laser Power">⏻</button>
+                <button class="subpower-btn" id="btnStarPower" title="Star Laser Power">${svgIcon("power", 20)}</button>
                 <div class="toggle-item">
                   <button class="pill-switch" id="swStarBreathe"></button>
                   <span class="toggle-label">Breathe</span>
@@ -1482,7 +1552,7 @@ class RSKLD10Card extends HTMLElement {
 
             <div class="slider-group" style="margin-top: 28px;">
               <div class="slider-row" id="rowStarBri">
-                <span class="slider-icon" title="Star Laser Brightness">✨</span>
+                <span class="slider-icon" title="Star Laser Brightness">${svgIcon("sparkles", 20)}</span>
                 <input type="range" id="slStarBri" min="1" max="100" value="100" />
                 <span class="slider-val" id="valStarBri">100%</span>
               </div>
@@ -1494,42 +1564,42 @@ class RSKLD10Card extends HTMLElement {
             <div class="music-stage">
               <div class="music-halo" id="musicHalo">
                 <div class="music-core" id="musicCore">
-                  <div class="music-core-icon" id="musicCoreIcon">🎵</div>
+                  <div class="music-core-icon" id="musicCoreIcon">${svgIcon("musicNote", 38)}</div>
                   <div class="music-core-sub" id="musicCoreSub">Bluetooth</div>
                 </div>
               </div>
               <div class="dual-mode-col">
                 <div class="mode-capsule" title="Audio Source: Bluetooth vs Built-in White Noise">
-                  <button class="cap-opt" id="btnSrcBt" title="Bluetooth Speaker">ᛒ</button>
-                  <button class="cap-opt" id="btnSrcWn" title="Built-in White Noise">🔊</button>
+                  <button class="cap-opt" id="btnSrcBt" title="Bluetooth Speaker">${svgIcon("bluetooth", 16)}</button>
+                  <button class="cap-opt" id="btnSrcWn" title="Built-in White Noise">${svgIcon("speaker", 16)}</button>
                 </div>
                 <div class="mode-capsule" title="Loop Mode: Single Repeat vs All Loop">
-                  <button class="cap-opt" id="btnLoopOne" title="Single Track Repeat">🔂</button>
-                  <button class="cap-opt" id="btnLoopAll" title="All Tracks Loop">🔁</button>
+                  <button class="cap-opt" id="btnLoopOne" title="Single Track Repeat">${svgIcon("repeatOne", 16)}</button>
+                  <button class="cap-opt" id="btnLoopAll" title="All Tracks Loop">${svgIcon("repeatAll", 16)}</button>
                 </div>
               </div>
             </div>
 
             <div class="music-subtools">
-              <button class="mini-tool-btn" id="btnOpenTracks" title="White Noise / Lullaby Tracks">🎼</button>
-              <button class="mini-tool-btn" id="btnOpenSens" title="Microphone Sensitivity">🎧</button>
-              <button class="mini-tool-btn" id="btnOpenRhythm" title="Sound-Reactive Rhythm Scenes">⚙️</button>
+              <button class="mini-tool-btn" id="btnOpenTracks" title="White Noise / Lullaby Tracks">${svgIcon("playlist", 17)}</button>
+              <button class="mini-tool-btn" id="btnOpenSens" title="Microphone Sensitivity">${svgIcon("headphones", 17)}</button>
+              <button class="mini-tool-btn" id="btnOpenRhythm" title="Sound-Reactive Rhythm Scenes">${svgIcon("equalizer", 17)}</button>
             </div>
 
             <div class="transport-row">
-              <button class="skip-btn" id="btnPrev" title="Previous Track">⏮</button>
-              <button class="play-btn" id="btnPlayPause" title="Play / Pause">▶</button>
-              <button class="skip-btn" id="btnNext" title="Next Track">⏭</button>
+              <button class="skip-btn" id="btnPrev" title="Previous Track">${svgIcon("prev", 22)}</button>
+              <button class="play-btn" id="btnPlayPause" title="Play / Pause" data-icon="play">${svgIcon("play", 24)}</button>
+              <button class="skip-btn" id="btnNext" title="Next Track">${svgIcon("next", 22)}</button>
             </div>
 
             <div class="slider-row">
-              <span class="slider-icon" title="Speaker Volume">🔈</span>
+              <span class="slider-icon" title="Speaker Volume">${svgIcon("volumeLow", 20)}</span>
               <input type="range" id="slVolume" min="0" max="30" value="18" />
               <span class="slider-val" id="valVolume">18</span>
             </div>
             <div class="vol-step-row">
-              <button class="step-btn" id="btnVolDown">−</button>
-              <button class="step-btn" id="btnVolUp">+</button>
+              <button class="step-btn" id="btnVolDown" aria-label="Volume Down">-</button>
+              <button class="step-btn" id="btnVolUp" aria-label="Volume Up">+</button>
             </div>
           </div>
 
@@ -1553,9 +1623,9 @@ class RSKLD10Card extends HTMLElement {
 
         <!-- Persistent Bottom Bar (matching Smart Night Light app) -->
         <div class="bottom-dock">
-          <button class="dock-btn" id="btnDockTimer" title="Countdown Sleep Timer">🕒</button>
-          <button class="dock-btn power-main" id="btnDockPower" title="Master Power">⏻</button>
-          <button class="dock-btn" id="btnDockMic" title="Sound-Reactive Microphone Mode">🎙️</button>
+          <button class="dock-btn" id="btnDockTimer" title="Countdown Sleep Timer">${svgIcon("timer", 20)}</button>
+          <button class="dock-btn power-main" id="btnDockPower" title="Master Power">${svgIcon("power", 24)}</button>
+          <button class="dock-btn" id="btnDockMic" title="Sound-Reactive Microphone Mode">${svgIcon("mic", 20)}</button>
         </div>
 
         <!-- Popup Bottom Sheet -->
@@ -1575,7 +1645,6 @@ class RSKLD10Card extends HTMLElement {
   _bindEvents() {
     const root = this.shadowRoot;
 
-    // Tab switching
     root.querySelectorAll("[data-page]").forEach((el) => {
       el.addEventListener("click", () => {
         this._activePage = Number(el.dataset.page);
@@ -1583,7 +1652,6 @@ class RSKLD10Card extends HTMLElement {
       });
     });
 
-    // Touch swipe across viewport (ignoring wheel/slider drags)
     const vp = root.getElementById("viewport");
     let touchStartX = null;
     let touchStartY = null;
@@ -1618,7 +1686,6 @@ class RSKLD10Card extends HTMLElement {
       { passive: true }
     );
 
-    // Interactive Circular Hue Ring
     const wheelBox = root.getElementById("wheelBox");
     const handleWheelPointer = (clientX, clientY, commit = false) => {
       const rect = wheelBox.getBoundingClientRect();
@@ -1631,7 +1698,6 @@ class RSKLD10Card extends HTMLElement {
       if (!this._draggingWheel && (dist < rOuter * 0.42 || dist > rOuter * 1.08)) {
         return false;
       }
-      // CSS conic-gradient 0deg is at 12 o'clock (top) increasing clockwise
       let deg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
       if (deg < 0) deg += 360;
       this._wheelHue = Math.round(deg) % 360;
@@ -1667,7 +1733,6 @@ class RSKLD10Card extends HTMLElement {
       this._draggingWheel = false;
     });
 
-    // Ocean Wave right-side switches
     root.getElementById("btnOceanPower").addEventListener("click", () => {
       const { state } = this._resolveDevice();
       const next = !(state.master_power && state.ocean_power);
@@ -1713,14 +1778,12 @@ class RSKLD10Card extends HTMLElement {
       );
     });
 
-    // 6 Dual-Color Chips
     root.querySelectorAll("[data-dual]").forEach((btn) => {
       btn.addEventListener("click", () => {
         this._callDomainService("set_dual_color", { preset: btn.dataset.dual });
       });
     });
 
-    // Sliders helper
     const bindSlider = (inputId, valId, suffix, numberKey) => {
       const input = root.getElementById(inputId);
       const valEl = root.getElementById(valId);
@@ -1750,7 +1813,6 @@ class RSKLD10Card extends HTMLElement {
     bindSlider("slStarBri", "valStarBri", "%", "star_brightness");
     bindSlider("slVolume", "valVolume", "", "volume");
 
-    // Wave speed 4 stops
     root.querySelectorAll("[data-speed]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const idx = Number(btn.dataset.speed);
@@ -1760,7 +1822,6 @@ class RSKLD10Card extends HTMLElement {
       });
     });
 
-    // Star page controls
     root.getElementById("btnStarPower").addEventListener("click", () => {
       const { state } = this._resolveDevice();
       const on = state.master_power && state.laser_switch;
@@ -1779,7 +1840,6 @@ class RSKLD10Card extends HTMLElement {
       );
     });
 
-    // Music controls
     root.getElementById("btnSrcBt").addEventListener("click", () => {
       this._callEntityService("select", "select_option", "audio_source", {
         option: "Bluetooth",
@@ -1823,7 +1883,6 @@ class RSKLD10Card extends HTMLElement {
       });
     });
 
-    // Music & Dock modals
     root.getElementById("btnOpenTracks").addEventListener("click", () =>
       this._openModal("tracks")
     );
@@ -1843,7 +1902,6 @@ class RSKLD10Card extends HTMLElement {
       this._openModal("timer")
     );
 
-    // Scene category pills
     root.querySelectorAll("[data-cat]").forEach((btn) => {
       btn.addEventListener("click", () => {
         this._sceneCategory = btn.dataset.cat;
@@ -1852,7 +1910,6 @@ class RSKLD10Card extends HTMLElement {
       });
     });
 
-    // Bottom Dock Master Power & Sound-Reactive Mic
     root.getElementById("btnDockPower").addEventListener("click", () => {
       const { state } = this._resolveDevice();
       this._callEntityService(
@@ -1870,7 +1927,6 @@ class RSKLD10Card extends HTMLElement {
       );
     });
 
-    // Modal backdrop close
     root.getElementById("modalBackdrop").addEventListener("click", (e) => {
       if (e.target.id === "modalBackdrop") this._closeModal();
     });
@@ -1880,7 +1936,7 @@ class RSKLD10Card extends HTMLElement {
     const thumb = this.shadowRoot.getElementById("wheelThumb");
     if (!thumb) return;
     const rad = ((hueDeg - 90) * Math.PI) / 180;
-    const radiusPct = 36.5; // middle of hue ring (between 22.5% and 50%)
+    const radiusPct = 36.5;
     const xPct = 50 + radiusPct * Math.cos(rad);
     const yPct = 50 + radiusPct * Math.sin(rad);
     thumb.style.left = `${xPct}%`;
@@ -1897,7 +1953,7 @@ class RSKLD10Card extends HTMLElement {
       .map(
         (sc) => `
         <button class="scene-card ${state.active_effect === sc.key ? "active" : ""}" data-scene-key="${sc.key}">
-          <span class="scene-disc" style="background:${sc.grad}">${sc.icon}</span>
+          <span class="scene-disc" style="background:${sc.grad}">${svgIcon(sc.icon, 24)}</span>
           <span class="scene-title">${sc.name}</span>
         </button>`
       )
@@ -1916,7 +1972,7 @@ class RSKLD10Card extends HTMLElement {
     wrap.innerHTML = this._customScenes
       .map(
         (cs, idx) =>
-          `<button class="custom-chip" data-cs-idx="${idx}">✨ ${cs.name}</button>`
+          `<button class="custom-chip" data-cs-idx="${idx}">${svgIcon("sparkles", 13)} <span>${cs.name}</span></button>`
       )
       .join("");
     wrap.querySelectorAll("[data-cs-idx]").forEach((btn) => {
@@ -1948,13 +2004,13 @@ class RSKLD10Card extends HTMLElement {
       sheet.innerHTML = `
         <div class="sheet-head">
           <span class="sheet-title">Built-in White Noise & Lullabies</span>
-          <button class="sheet-close" id="sheetClose">✕</button>
+          <button class="sheet-close" id="sheetClose">${svgIcon("close", 18)}</button>
         </div>
         <div class="option-list">
           ${WHITE_NOISE_TRACKS.map(
             (t) => `
             <button class="opt-btn ${state.white_noise_mode && state.white_noise_track === t.idx ? "active" : ""}" data-track-opt="${t.option}">
-              <span>${t.icon}</span>
+              ${svgIcon(t.icon, 17)}
               <span>${t.label}</span>
             </button>`
           ).join("")}
@@ -1975,10 +2031,10 @@ class RSKLD10Card extends HTMLElement {
       sheet.innerHTML = `
         <div class="sheet-head">
           <span class="sheet-title">Microphone Sensitivity</span>
-          <button class="sheet-close" id="sheetClose">✕</button>
+          <button class="sheet-close" id="sheetClose">${svgIcon("close", 18)}</button>
         </div>
         <div class="slider-row" style="margin: 14px 0 8px;">
-          <span class="slider-icon">🎙️</span>
+          <span class="slider-icon">${svgIcon("mic", 19)}</span>
           <input type="range" id="slModalSens" min="0" max="100" value="${state.mic_sensitivity}" />
           <span class="slider-val" id="valModalSens">${state.mic_sensitivity}%</span>
         </div>
@@ -2002,13 +2058,13 @@ class RSKLD10Card extends HTMLElement {
       sheet.innerHTML = `
         <div class="sheet-head">
           <span class="sheet-title">Sound-Reactive Rhythm Scene</span>
-          <button class="sheet-close" id="sheetClose">✕</button>
+          <button class="sheet-close" id="sheetClose">${svgIcon("close", 18)}</button>
         </div>
         <div class="option-list">
           ${RHYTHM_SCENES.map(
             (rs) => `
             <button class="opt-btn ${state.rhythm_scene === rs.idx ? "active" : ""}" data-rhythm-opt="${rs.option}">
-              <span>${rs.icon}</span>
+              ${svgIcon(rs.icon, 17)}
               <span>${rs.option}</span>
             </button>`
           ).join("")}
@@ -2035,7 +2091,7 @@ class RSKLD10Card extends HTMLElement {
       sheet.innerHTML = `
         <div class="sheet-head">
           <span class="sheet-title">Countdown Sleep Timer (Max 4h)</span>
-          <button class="sheet-close" id="sheetClose">✕</button>
+          <button class="sheet-close" id="sheetClose">${svgIcon("close", 18)}</button>
         </div>
         <div class="timer-grid">
           ${presets
@@ -2046,7 +2102,7 @@ class RSKLD10Card extends HTMLElement {
             .join("")}
         </div>
         <div class="slider-row" style="margin: 10px 0;">
-          <span class="slider-icon">⏱</span>
+          <span class="slider-icon">${svgIcon("timer", 19)}</span>
           <input type="range" id="slModalTimer" min="5" max="240" step="5" value="${rem > 0 ? rem : 60}" />
           <span class="slider-val" id="valModalTimer">${rem > 0 ? rem : 60}m</span>
         </div>
@@ -2090,7 +2146,7 @@ class RSKLD10Card extends HTMLElement {
     sheet.innerHTML = `
       <div class="sheet-head">
         <span class="sheet-title">Create Custom Scene (Up to 8 Colors)</span>
-        <button class="sheet-close" id="sheetClose">✕</button>
+        <button class="sheet-close" id="sheetClose">${svgIcon("close", 18)}</button>
       </div>
       <input class="field-input" id="csName" placeholder="Scene Name" value="${d.name}" />
       <div style="font-size:0.76rem;color:var(--text-muted);">Color Stops (${d.colors.length}/8):</div>
@@ -2104,7 +2160,7 @@ class RSKLD10Card extends HTMLElement {
           )
           .join("")}
         ${d.colors.length < 8 ? `<button class="opt-btn" id="csAddStop" style="padding:5px 10px;">+ Color</button>` : ""}
-        ${d.colors.length > 1 ? `<button class="opt-btn" id="csRemStop" style="padding:5px 10px;">− Remove</button>` : ""}
+        ${d.colors.length > 1 ? `<button class="opt-btn" id="csRemStop" style="padding:5px 10px;">- Remove</button>` : ""}
       </div>
       <div class="timer-grid">
         ${["Static", "Flash", "Breathe"]
@@ -2115,7 +2171,7 @@ class RSKLD10Card extends HTMLElement {
           .join("")}
       </div>
       <div class="slider-row" style="margin: 8px 0;">
-        <span class="slider-icon" title="Transition Speed">⚡</span>
+        <span class="slider-icon" title="Transition Speed">${svgIcon("bolt", 19)}</span>
         <input type="range" id="csRate" min="1" max="100" value="${d.change_rate}" />
         <span class="slider-val" id="csRateVal">${d.change_rate}%</span>
       </div>
@@ -2152,7 +2208,8 @@ class RSKLD10Card extends HTMLElement {
         d.color_action = Number(btn.dataset.csAct);
         this._renderCustomSceneModal(sheet);
       });
-    });
+    }
+    );
     const rate = sheet.querySelector("#csRate");
     const rateVal = sheet.querySelector("#csRateVal");
     rate.addEventListener("input", () => {
@@ -2198,14 +2255,13 @@ class RSKLD10Card extends HTMLElement {
     const root = this.shadowRoot;
     const { state } = this._resolveDevice();
 
-    // Title & Connection
     root.getElementById("deviceTitle").textContent =
       this._config.title || "Mini Dinosaur Egg";
     const connDot = root.getElementById("connDot");
     const connText = root.getElementById("connText");
     if (!state.found) {
       connDot.classList.add("offline");
-      connText.textContent = "Waiting for RS-KLD10 entity…";
+      connText.textContent = "Waiting for RS-KLD10 entity...";
     } else if (!state.available) {
       connDot.classList.add("offline");
       connText.textContent = "Out of BLE Proxy Range";
@@ -2213,12 +2269,11 @@ class RSKLD10Card extends HTMLElement {
       connDot.classList.toggle("offline", !state.connected);
       connText.textContent = state.connected
         ? state.master_power
-          ? "BLE Connected · On"
-          : "BLE Connected · Standby"
-        : "BLE Advertising · Ready";
+          ? "BLE Connected - On"
+          : "BLE Connected - Standby"
+        : "BLE Advertising - Ready";
     }
 
-    // Sleep timer badge
     const rem = state.sleep_timer_remaining_minutes;
     const timerBadge = root.getElementById("timerBadge");
     timerBadge.classList.toggle("active", rem > 0);
@@ -2229,7 +2284,6 @@ class RSKLD10Card extends HTMLElement {
         h > 0 ? `${h}h ${m}m` : `${m}m`;
     }
 
-    // Active Page & Tabs
     root.getElementById("pageName").textContent = PAGES[this._activePage];
     root.querySelectorAll(".dot-pill").forEach((el, i) =>
       el.classList.toggle("active", i === this._activePage)
@@ -2244,7 +2298,6 @@ class RSKLD10Card extends HTMLElement {
       )
     );
 
-    // Master power dimming & nebula ambient tint
     const [r, g, b] = state.rgb_color;
     const shell = root.getElementById("cardShell");
     shell.style.setProperty("--nebula-a", `rgba(${r}, ${g}, ${b}, 0.34)`);
@@ -2264,13 +2317,11 @@ class RSKLD10Card extends HTMLElement {
       .getElementById("viewport")
       .classList.toggle("power-off", !state.master_power);
 
-    // Wheel thumb sync (unless user is actively dragging it)
     if (!this._draggingWheel) {
       this._wheelHue = rgbToHue(r, g, b);
       this._positionWheelThumb(this._wheelHue, [r, g, b]);
     }
 
-    // Ocean Wave switches & dual chips
     const oceanActive = state.master_power && state.ocean_power;
     root.getElementById("btnOceanPower").classList.toggle("on", oceanActive);
     root
@@ -2290,7 +2341,6 @@ class RSKLD10Card extends HTMLElement {
       );
     });
 
-    // Sliders (skip overwriting whichever slider the user is currently dragging)
     const syncSlider = (id, valId, val, suffix, enabled = true, rowId = null) => {
       if (rowId) {
         root.getElementById(rowId).classList.toggle("dimmed", !enabled);
@@ -2336,12 +2386,10 @@ class RSKLD10Card extends HTMLElement {
     );
     syncSlider("slVolume", "valVolume", state.volume, "");
 
-    // Wave Speed stops
     root.querySelectorAll("[data-speed]").forEach((btn) => {
       btn.classList.toggle("active", Number(btn.dataset.speed) === state.wave_speed);
     });
 
-    // Star Laser page
     const starOn = state.master_power && state.laser_switch;
     root.getElementById("btnStarPower").classList.toggle("on", starOn);
     root
@@ -2353,7 +2401,6 @@ class RSKLD10Card extends HTMLElement {
       : "0.06";
     starField.classList.toggle("breathe", starOn && state.star_breathe);
 
-    // Music page
     root
       .getElementById("btnSrcBt")
       .classList.toggle("active", !state.white_noise_mode);
@@ -2369,11 +2416,14 @@ class RSKLD10Card extends HTMLElement {
 
     const trackInfo =
       WHITE_NOISE_TRACKS[state.white_noise_track] || WHITE_NOISE_TRACKS[0];
-    root.getElementById("musicCoreIcon").textContent = state.white_noise_mode
-      ? trackInfo.icon
-      : "🎵";
+    const coreIconName = state.white_noise_mode ? trackInfo.icon : "musicNote";
+    const coreIconEl = root.getElementById("musicCoreIcon");
+    if (coreIconEl.dataset.icon !== coreIconName) {
+      coreIconEl.dataset.icon = coreIconName;
+      coreIconEl.innerHTML = svgIcon(coreIconName, 38);
+    }
     root.getElementById("musicCoreSub").textContent = state.white_noise_mode
-      ? trackInfo.label.split("·")[1].trim()
+      ? trackInfo.label.split("-")[1].trim()
       : "Bluetooth";
     root
       .getElementById("musicHalo")
@@ -2381,9 +2431,12 @@ class RSKLD10Card extends HTMLElement {
 
     const playBtn = root.getElementById("btnPlayPause");
     playBtn.classList.toggle("playing", state.audio_playing);
-    playBtn.textContent = state.audio_playing ? "⏸" : "▶";
+    const playIconName = state.audio_playing ? "pause" : "play";
+    if (playBtn.dataset.icon !== playIconName) {
+      playBtn.dataset.icon = playIconName;
+      playBtn.innerHTML = svgIcon(playIconName, 24);
+    }
 
-    // Scene page
     root.querySelectorAll("[data-cat]").forEach((btn) =>
       btn.classList.toggle("active", btn.dataset.cat === this._sceneCategory)
     );
@@ -2394,7 +2447,6 @@ class RSKLD10Card extends HTMLElement {
       )
     );
 
-    // Bottom Dock
     root.getElementById("btnDockTimer").classList.toggle("active", rem > 0);
     root
       .getElementById("btnDockPower")
