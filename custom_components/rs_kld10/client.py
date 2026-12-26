@@ -66,6 +66,8 @@ _LOGGER = logging.getLogger(__name__)
 # Minimum spacing between GATT Write Without Response frames so ESPHome BLE proxies
 # and the projector's JieLi BLE+Audio SoC ring buffer never overflow on bursts.
 MIN_WRITE_INTERVAL_SEC = 0.09
+POWER_ON_SETTLE_SEC = 0.45
+AUDIO_MODE_SETTLE_SEC = 0.45
 
 
 class RSKLD10Coordinator:
@@ -246,6 +248,7 @@ class RSKLD10Coordinator:
             self.state.connected = True
 
             # Sync wall clock (0x02); note 0x02 automatically triggers a 26-byte 5A 22 reply
+            self._status_event.clear()
             await client.write_gatt_char(
                 WRITE_CHAR_UUID, encode_time_sync(), response=False
             )
@@ -474,11 +477,16 @@ class RSKLD10Coordinator:
         await self.async_send(encode_audio_source(white_noise))
 
     async def async_set_white_noise_track(self, track_idx: int) -> None:
-        """Select built-in white noise track 0-7 (5A 27) and mark White Noise mode active."""
+        """Select built-in white noise track 0-7 (5A 27) and ensure White Noise mode (5A 26 01) is active."""
+        was_wn = self.state.white_noise_mode
         self.state.white_noise_mode = True
         self.state.white_noise_track = max(0, min(7, track_idx))
         self.state.audio_playing = True
         self.state.active_saved_preset = None
+        if not was_wn:
+            await self.async_send(encode_audio_source(True))
+            if AUDIO_MODE_SETTLE_SEC > 0:
+                await asyncio.sleep(AUDIO_MODE_SETTLE_SEC)
         await self.async_send(
             encode_white_noise_track(self.state.white_noise_track)
         )
@@ -616,6 +624,15 @@ class RSKLD10Coordinator:
         _LOGGER.info(
             "Applying RS-KLD10 preset '%s' to %s", preset_name, self.address
         )
+        # Refresh live hardware state first (~80ms) if reachable so self.state.master_power
+        # and self.state.white_noise_mode reflect physical button/remote changes too.
+        if self.available:
+            try:
+                await self.async_refresh_status()
+                await asyncio.wait_for(self._status_event.wait(), timeout=0.45)
+            except (BleakError, TimeoutError):
+                pass
+
         master_on = bool(data.get("master_power", True))
         if not master_on:
             self.state.master_power = False
@@ -630,9 +647,16 @@ class RSKLD10Coordinator:
             self._async_notify_listeners()
             return
 
-        # 1. Ensure Master Power is ON (always transmit in case physical power changed)
-        self.state.master_power = True
-        await self.async_send(encode_master_power(True))
+        # 1. Ensure Master Power is ON.
+        # Only send 5A 23 01 when currently in standby so an already-on projector does not
+        # reset its JieLi audio DSP back to Bluetooth mode. When waking from standby, allow
+        # the audio DSP to finish booting (which defaults to Bluetooth mode) before switching.
+        if not self.state.master_power:
+            self.state.master_power = True
+            self.state.white_noise_mode = False
+            await self.async_send(encode_master_power(True))
+            if POWER_ON_SETTLE_SEC > 0:
+                await asyncio.sleep(POWER_ON_SETTLE_SEC)
 
         effect: str | None = data.get("active_effect")
         ocean_on = bool(data.get("ocean_power", True))
@@ -719,9 +743,12 @@ class RSKLD10Coordinator:
         self.state.wave_speed = speed
 
         # 3. Restore Audio / Built-in White Noise State (if included)
-        # NOTE: Do NOT send opcode 0x28 (encode_loop_mode / tbPulse) when sound_reactive
-        # is False — HCI snoop capture proved firmware opcode 0x28 forces B[18]
-        # (music_voice_switch / sound-reactive mic mode) ON in hardware!
+        # NOTE:
+        # - Always transmit 5A 26 01 (encode_audio_source(True)) and wait AUDIO_MODE_SETTLE_SEC
+        #   before 5A 27 <track> when restoring White Noise; 5A 27 alone will NOT exit Bluetooth
+        #   mode after power-on!
+        # - Do NOT send opcode 0x28 (encode_loop_mode / tbPulse) when sound_reactive is False —
+        #   firmware opcode 0x28 forces B[18] (sound-reactive mic mode) ON in hardware.
         mic_on = bool(data.get("sound_reactive", False))
         if data.get("include_audio", True):
             vol = int(data.get("volume", self.state.volume))
@@ -729,24 +756,26 @@ class RSKLD10Coordinator:
             wn_track = int(data.get("white_noise_track", 0))
             want_play = bool(data.get("audio_playing", False))
 
-            self.state.volume = vol
-            await self.async_send(encode_volume(vol))
-
             if wn_mode:
                 self.state.white_noise_mode = True
                 self.state.white_noise_track = wn_track
+                await self.async_send(encode_audio_source(True))
+                if AUDIO_MODE_SETTLE_SEC > 0:
+                    await asyncio.sleep(AUDIO_MODE_SETTLE_SEC)
                 if want_play:
                     self.state.audio_playing = True
                     await self.async_send(encode_white_noise_track(wn_track))
-                else:
-                    await self.async_send(encode_audio_source(True))
-                    if self.state.audio_playing:
-                        self.state.audio_playing = False
-                        await self.async_send(
-                            encode_audio_transport(TRANSPORT_PLAY_PAUSE)
-                        )
+                elif self.state.audio_playing:
+                    self.state.audio_playing = False
+                    await self.async_send(
+                        encode_audio_transport(TRANSPORT_PLAY_PAUSE)
+                    )
+                self.state.volume = vol
+                await self.async_send(encode_volume(vol))
             else:
-                if self.state.white_noise_mode or not want_play:
+                self.state.volume = vol
+                await self.async_send(encode_volume(vol))
+                if self.state.white_noise_mode:
                     self.state.white_noise_mode = False
                     await self.async_send(encode_audio_source(False))
                 if want_play and not self.state.audio_playing:
