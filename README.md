@@ -45,14 +45,13 @@ bluetooth_proxy:
 
 ## Installation
 
-### Via HACS (One-Click Recommended)
+### Via Home Assistant Marketplace (HA 2026.11+) / HACS
 
-1. Click the **Open HACS Repository** button below to add and open `miniDinoProxy` directly inside your Home Assistant HACS store:
+1. Open **Settings → Marketplace** in Home Assistant, tap **⋮ (top-right) → Custom repositories** (or **Add from link**), paste `https://github.com/spideramn1987/miniDinoProxy`, and select **Integration** — or click the quick-open button below:
 
    [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=spideramn1987&repository=miniDinoProxy&category=integration)
 
-   *(Or manually in Home Assistant: open **HACS → ⋮ (top right) → Custom repositories**, paste `https://github.com/spideramn1987/miniDinoProxy`, and select type **Integration**.)*
-2. Click **Download** on **RS-KLD10 Mini Dino Star Projector**, then **restart Home Assistant**.
+2. Click **Install / Download** on **RS-KLD10 Mini Dino Star Projector**, then **restart Home Assistant**. (Updates appear automatically under **Settings → System → Updates** or **Settings → Marketplace** whenever a new GitHub Release is published.)
 3. After restarting, your `RS-KLD10-APP` projector should be auto-discovered under **Settings → Devices & Services**, or click below to launch the setup flow directly:
 
    [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=rs_kld10)

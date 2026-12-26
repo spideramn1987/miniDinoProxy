@@ -8,7 +8,7 @@ CONF_ADDRESS = "address"
 CONF_AUTO_REGISTER_CARD = "auto_register_card"
 
 FRONTEND_URL_PATH = "/rs_kld10/rs-kld10-card.js"
-CARD_VERSION = "1.1.1"
+CARD_VERSION = "1.1.2"
 
 # BLE GATT UUIDs
 SERVICE_UUID = "0000ffe0-0000-1000-8000-00805f9b34fb"
