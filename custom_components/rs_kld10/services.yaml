@@ -1,3 +1,67 @@
+save_preset:
+  name: Save Current Device Setup as Preset
+  description: Snapshot the projector's live settings (Ocean Wave colors/scenes, brightness, saturation, speed, breathe, Star Laser, Sound-Reactive Mic, and optionally White Noise/Audio & Sleep Timer) and store them persistently under a name for later recall from any automation.
+  fields:
+    name:
+      name: Preset Name
+      description: Unique name to store or overwrite (e.g. "Bedtime", "Movie Nebula", "Kids Lullaby").
+      required: true
+      example: "Bedtime"
+      selector:
+        text:
+    device_id:
+      name: Source Device
+      description: RS-KLD10 projector to snapshot (optional if only one is configured).
+      required: false
+      selector:
+        device:
+          integration: rs_kld10
+    include_audio:
+      name: Include Audio & White Noise Settings
+      description: Capture and restore volume, Bluetooth/White Noise mode, lullaby track, loop mode, and playback state.
+      required: false
+      default: true
+      selector:
+        boolean:
+    include_sleep_timer:
+      name: Include Countdown Sleep Timer
+      description: Capture and restore the remaining countdown sleep timer duration.
+      required: false
+      default: true
+      selector:
+        boolean:
+
+activate_preset:
+  name: Activate Stored Preset
+  description: Recall a previously saved RS-KLD10 setup by name and apply all stored options cleanly over BLE.
+  fields:
+    name:
+      name: Preset Name
+      description: Name of the stored preset to activate (case-insensitive, e.g. "Bedtime").
+      required: true
+      example: "Bedtime"
+      selector:
+        text:
+    device_id:
+      name: Target Device
+      description: Target RS-KLD10 projector (optional if only one is configured).
+      required: false
+      selector:
+        device:
+          integration: rs_kld10
+
+delete_preset:
+  name: Delete Stored Preset
+  description: Delete a previously saved RS-KLD10 preset from Home Assistant storage.
+  fields:
+    name:
+      name: Preset Name
+      description: Name of the stored preset to delete.
+      required: true
+      example: "Bedtime"
+      selector:
+        text:
+
 set_dual_color:
   name: Set Dual-Color Preset
   description: Activate one of the 6 vendor dual-color Ocean Wave chips (RB, RG, RW, BG, BW, GW). RW/BW/GW enable White + RGB together; RB/RG/BG use pure dual RGB channels.

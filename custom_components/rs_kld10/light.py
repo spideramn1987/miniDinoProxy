@@ -103,10 +103,13 @@ class RSKLD10OceanWaveLight(RSKLD10Entity, LightEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Expose full synchronized projector state for custom:rs-kld10-card and automations."""
+        """Expose full synchronized projector state and saved preset names for custom:rs-kld10-card."""
+        preset_store = self.hass.data.get(DOMAIN, {}).get("preset_store")
+        saved_names = preset_store.list_names() if preset_store else []
         return {
             **super().extra_state_attributes,
             **self.coordinator.state.as_attributes(),
+            "saved_presets": saved_names,
         }
 
     async def async_turn_on(self, **kwargs: Any) -> None:

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .client import RSKLD10Coordinator
@@ -23,6 +24,7 @@ from .const import (
     WHITE_NOISE_TRACK_OPTIONS,
 )
 from .entity import RSKLD10Entity
+from .preset_store import RSKLD10PresetStore
 from .protocol import RSKLD10State
 
 
@@ -109,12 +111,16 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up RS-KLD10 select entities."""
-    coordinator: RSKLD10Coordinator = hass.data[DOMAIN]["coordinators"][
+    domain_data = hass.data[DOMAIN]
+    coordinator: RSKLD10Coordinator = domain_data["coordinators"][
         entry.entry_id
     ]
-    async_add_entities(
-        RSKLD10Select(coordinator, desc) for desc in SELECT_DESCRIPTIONS
-    )
+    preset_store: RSKLD10PresetStore = domain_data["preset_store"]
+    entities: list[SelectEntity] = [
+        *(RSKLD10Select(coordinator, desc) for desc in SELECT_DESCRIPTIONS),
+        RSKLD10SavedPresetSelect(coordinator, preset_store),
+    ]
+    async_add_entities(entities)
 
 
 class RSKLD10Select(RSKLD10Entity, SelectEntity):
@@ -130,8 +136,6 @@ class RSKLD10Select(RSKLD10Entity, SelectEntity):
         """Initialize the select entity."""
         super().__init__(coordinator, description.key)
         self.entity_description = description
-        if description.key == "scene_preset":
-            self._attr_icon = "mdi:palette-swatch"
 
     @property
     def current_option(self) -> str | None:
@@ -141,3 +145,45 @@ class RSKLD10Select(RSKLD10Entity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Select a new option."""
         await self.entity_description.select_fn(self.coordinator, option)
+
+
+class RSKLD10SavedPresetSelect(RSKLD10Entity, SelectEntity):
+    """Dynamic selector listing all user-saved device presets for one-click automation recall."""
+
+    _attr_name = "Saved Preset"
+    _attr_icon = "mdi:bookmark-check"
+
+    def __init__(
+        self,
+        coordinator: RSKLD10Coordinator,
+        preset_store: RSKLD10PresetStore,
+    ) -> None:
+        """Initialize the Saved Preset selector."""
+        super().__init__(coordinator, "saved_preset")
+        self._preset_store = preset_store
+
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to both device state updates and preset store changes."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self._preset_store.async_add_listener(self.async_write_ha_state)
+        )
+
+    @property
+    def options(self) -> list[str]:
+        """Return all saved preset names."""
+        return self._preset_store.list_names()
+
+    @property
+    def current_option(self) -> str | None:
+        """Return active saved preset if still matching current state."""
+        active = self.coordinator.state.active_saved_preset
+        return active if active in self.options else None
+
+    async def async_select_option(self, option: str) -> None:
+        """Recall the selected user-saved preset."""
+        found = self._preset_store.get(option)
+        if found is None:
+            raise HomeAssistantError(f"Saved preset '{option}' not found")
+        canonical, snapshot = found
+        await self.coordinator.async_apply_preset(canonical, snapshot)

@@ -21,11 +21,15 @@ from .const import (
     CARD_VERSION,
     DOMAIN,
     FRONTEND_URL_PATH,
+    SERVICE_ACTIVATE_PRESET,
+    SERVICE_DELETE_PRESET,
+    SERVICE_SAVE_PRESET,
     SERVICE_SEND_RAW_COMMAND,
     SERVICE_SET_CUSTOM_SCENE,
     SERVICE_SET_DUAL_COLOR,
     SERVICE_SET_PRESET_SCENE,
 )
+from .preset_store import RSKLD10PresetStore
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,7 +43,18 @@ PLATFORMS: list[Platform] = [
 ]
 
 DATA_COORDINATORS = "coordinators"
+DATA_PRESET_STORE = "preset_store"
 DATA_FRONTEND_LOADED = "frontend_loaded"
+
+ALL_SERVICES = (
+    SERVICE_SET_DUAL_COLOR,
+    SERVICE_SET_PRESET_SCENE,
+    SERVICE_SET_CUSTOM_SCENE,
+    SERVICE_SEND_RAW_COMMAND,
+    SERVICE_SAVE_PRESET,
+    SERVICE_ACTIVATE_PRESET,
+    SERVICE_DELETE_PRESET,
+)
 
 
 def _parse_hex_color(value: str) -> tuple[int, int, int]:
@@ -94,25 +109,40 @@ async def _async_register_frontend_card(hass: HomeAssistant) -> None:
 def _resolve_target_coordinators(
     hass: HomeAssistant, call: ServiceCall
 ) -> list[RSKLD10Coordinator]:
-    """Resolve target RSKLD10Coordinator(s) from optional device_id or return all."""
+    """Resolve target RSKLD10Coordinator(s) from optional address/device_id or return all."""
     coordinators: dict[str, RSKLD10Coordinator] = hass.data.get(DOMAIN, {}).get(
         DATA_COORDINATORS, {}
     )
     if not coordinators:
         raise HomeAssistantError("No RS-KLD10 devices are configured")
 
-    device_id: str | None = call.data.get("device_id")
-    if not device_id:
+    target_addr: str | None = call.data.get("address")
+    if target_addr:
+        norm_addr = target_addr.strip().upper()
+        matched = [c for c in coordinators.values() if c.address == norm_addr]
+        if matched:
+            return matched
+        raise HomeAssistantError(f"RS-KLD10 device with address {norm_addr} not found")
+
+    raw_device_id = call.data.get("device_id")
+    if not raw_device_id:
         return list(coordinators.values())
 
+    device_ids = (
+        [raw_device_id] if isinstance(raw_device_id, str) else list(raw_device_id)
+    )
     dev_reg = dr.async_get(hass)
-    device = dev_reg.async_get(device_id)
-    if device:
-        for entry_id in device.config_entries:
-            if entry_id in coordinators:
-                return [coordinators[entry_id]]
+    resolved: list[RSKLD10Coordinator] = []
+    for dev_id in device_ids:
+        device = dev_reg.async_get(dev_id)
+        if device:
+            for entry_id in device.config_entries:
+                if entry_id in coordinators and coordinators[entry_id] not in resolved:
+                    resolved.append(coordinators[entry_id])
+    if resolved:
+        return resolved
 
-    raise HomeAssistantError(f"RS-KLD10 device {device_id} not found")
+    raise HomeAssistantError(f"RS-KLD10 device {raw_device_id} not found")
 
 
 def _async_register_services(hass: HomeAssistant) -> None:
@@ -175,13 +205,62 @@ def _async_register_services(hass: HomeAssistant) -> None:
         for coord in _resolve_target_coordinators(hass, call):
             await coord.async_send(payload)
 
+    async def _handle_save_preset(call: ServiceCall) -> None:
+        preset_store: RSKLD10PresetStore = hass.data[DOMAIN][DATA_PRESET_STORE]
+        name: str = call.data["name"].strip()
+        if not name:
+            raise HomeAssistantError("Preset name cannot be empty")
+        include_audio: bool = call.data.get("include_audio", True)
+        include_timer: bool = call.data.get("include_sleep_timer", True)
+        coord = _resolve_target_coordinators(hass, call)[0]
+        snapshot = await coord.async_capture_preset(
+            include_audio=include_audio,
+            include_sleep_timer=include_timer,
+        )
+        canonical = await preset_store.async_save_preset(name, snapshot)
+        coord.state.active_saved_preset = canonical
+        coord._async_notify_listeners()
+
+    async def _handle_activate_preset(call: ServiceCall) -> None:
+        preset_store: RSKLD10PresetStore = hass.data[DOMAIN][DATA_PRESET_STORE]
+        name: str = call.data["name"].strip()
+        found = preset_store.get(name)
+        if found is None:
+            available = ", ".join(preset_store.list_names()) or "none saved yet"
+            raise HomeAssistantError(
+                f"Saved preset '{name}' not found (available presets: {available})"
+            )
+        canonical, snapshot = found
+        for coord in _resolve_target_coordinators(hass, call):
+            await coord.async_apply_preset(canonical, snapshot)
+
+    async def _handle_delete_preset(call: ServiceCall) -> None:
+        preset_store: RSKLD10PresetStore = hass.data[DOMAIN][DATA_PRESET_STORE]
+        name: str = call.data["name"].strip()
+        canonical = preset_store.resolve_name(name)
+        deleted = await preset_store.async_delete_preset(name)
+        if not deleted:
+            raise HomeAssistantError(f"Saved preset '{name}' not found")
+        coordinators: dict[str, RSKLD10Coordinator] = hass.data.get(
+            DOMAIN, {}
+        ).get(DATA_COORDINATORS, {})
+        for coord in coordinators.values():
+            if coord.state.active_saved_preset == canonical:
+                coord.state.active_saved_preset = None
+            coord._async_notify_listeners()
+
+    _device_selector_fields = {
+        vol.Optional("device_id"): vol.Any(cv.string, [cv.string]),
+        vol.Optional("address"): cv.string,
+    }
+
     hass.services.async_register(
         DOMAIN,
         SERVICE_SET_DUAL_COLOR,
         _handle_set_dual_color,
         schema=vol.Schema(
             {
-                vol.Optional("device_id"): cv.string,
+                **_device_selector_fields,
                 vol.Required("preset"): cv.string,
             }
         ),
@@ -192,7 +271,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
         _handle_set_preset_scene,
         schema=vol.Schema(
             {
-                vol.Optional("device_id"): cv.string,
+                **_device_selector_fields,
                 vol.Optional("scene"): cv.string,
                 vol.Optional("category"): vol.All(
                     vol.Coerce(int), vol.Range(min=0, max=4)
@@ -209,8 +288,10 @@ def _async_register_services(hass: HomeAssistant) -> None:
         _handle_set_custom_scene,
         schema=vol.Schema(
             {
-                vol.Optional("device_id"): cv.string,
-                vol.Required("colors"): vol.All(cv.ensure_list, [vol.Any(str, list)]),
+                **_device_selector_fields,
+                vol.Required("colors"): vol.All(
+                    cv.ensure_list, [vol.Any(str, list)]
+                ),
                 vol.Optional("color_brightness", default=100): vol.All(
                     vol.Coerce(int), vol.Range(min=1, max=100)
                 ),
@@ -241,8 +322,42 @@ def _async_register_services(hass: HomeAssistant) -> None:
         _handle_send_raw_command,
         schema=vol.Schema(
             {
-                vol.Optional("device_id"): cv.string,
+                **_device_selector_fields,
                 vol.Required("hex_payload"): cv.string,
+            }
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SAVE_PRESET,
+        _handle_save_preset,
+        schema=vol.Schema(
+            {
+                **_device_selector_fields,
+                vol.Required("name"): cv.string,
+                vol.Optional("include_audio", default=True): cv.boolean,
+                vol.Optional("include_sleep_timer", default=True): cv.boolean,
+            }
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_ACTIVATE_PRESET,
+        _handle_activate_preset,
+        schema=vol.Schema(
+            {
+                **_device_selector_fields,
+                vol.Required("name"): cv.string,
+            }
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_DELETE_PRESET,
+        _handle_delete_preset,
+        schema=vol.Schema(
+            {
+                vol.Required("name"): cv.string,
             }
         ),
     )
@@ -252,14 +367,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up RS-KLD10 Star Projector from a config entry."""
     await _async_register_frontend_card(hass)
 
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    preset_store: RSKLD10PresetStore | None = domain_data.get(DATA_PRESET_STORE)
+    if preset_store is None:
+        preset_store = RSKLD10PresetStore(hass)
+        await preset_store.async_load()
+        domain_data[DATA_PRESET_STORE] = preset_store
+
     address: str = entry.data[CONF_ADDRESS].upper()
     coordinator = RSKLD10Coordinator(hass, address, entry.title)
 
-    domain_data = hass.data.setdefault(DOMAIN, {})
     coordinators: dict[str, RSKLD10Coordinator] = domain_data.setdefault(
         DATA_COORDINATORS, {}
     )
     coordinators[entry.entry_id] = coordinator
+
+    # Re-render coordinator entities (e.g. Ocean Wave attributes) whenever presets change
+    entry.async_on_unload(
+        preset_store.async_add_listener(coordinator._async_notify_listeners)
+    )
 
     @callback
     def _async_on_ble_adv(
@@ -294,11 +420,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if coordinator:
             await coordinator.async_stop()
         if not coordinators:
-            for srv in (
-                SERVICE_SET_DUAL_COLOR,
-                SERVICE_SET_PRESET_SCENE,
-                SERVICE_SET_CUSTOM_SCENE,
-                SERVICE_SEND_RAW_COMMAND,
-            ):
+            for srv in ALL_SERVICES:
                 hass.services.async_remove(DOMAIN, srv)
     return unload_ok

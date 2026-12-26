@@ -8,7 +8,7 @@ CONF_ADDRESS = "address"
 CONF_AUTO_REGISTER_CARD = "auto_register_card"
 
 FRONTEND_URL_PATH = "/rs_kld10/rs-kld10-card.js"
-CARD_VERSION = "1.0.1"
+CARD_VERSION = "1.1.0"
 
 # BLE GATT UUIDs
 SERVICE_UUID = "0000ffe0-0000-1000-8000-00805f9b34fb"
@@ -185,3 +185,6 @@ SERVICE_SET_DUAL_COLOR = "set_dual_color"
 SERVICE_SET_PRESET_SCENE = "set_preset_scene"
 SERVICE_SET_CUSTOM_SCENE = "set_custom_scene"
 SERVICE_SEND_RAW_COMMAND = "send_raw_command"
+SERVICE_SAVE_PRESET = "save_preset"
+SERVICE_ACTIVATE_PRESET = "activate_preset"
+SERVICE_DELETE_PRESET = "delete_preset"

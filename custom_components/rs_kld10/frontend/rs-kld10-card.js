@@ -7,13 +7,17 @@
  * across Windows, Android, iOS, macOS, Linux, and wall-tablet WebViews.
  */
 
-const CARD_VERSION = "1.0.1";
+const CARD_VERSION = "1.1.0";
 
 const SVG_PATHS = {
   power: `<path d="M12 3v9"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>`,
   timer: `<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.6 1.6"/><path d="M9.5 2h5"/>`,
   mic: `<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/><path d="M8.5 21h7"/>`,
   close: `<path d="M18 6L6 18M6 6l12 12"/>`,
+  bookmark: `<path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/>`,
+  trash: `<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6.5 7l.8 12.5a1.5 1.5 0 0 0 1.5 1.5h6.4a1.5 1.5 0 0 0 1.5-1.5L17.5 7"/>`,
+  check: `<path d="M5 12.5l4.5 4.5L19 7.5"/>`,
+  plus: `<path d="M12 5v14M5 12h14"/>`,
   whiteBri: `<circle cx="11" cy="13" r="3.6"/><path d="M11 6v1.6M11 18.4V20M4 13h1.6M16.4 13H18M6.1 8.1l1.1 1.1M14.8 16.8l1.1 1.1M15.9 8.1l-1.1 1.1M7.2 16.8l-1.1 1.1"/><circle cx="19" cy="5.5" r="2.2" fill="currentColor" stroke="none"/>`,
   rgbBri: `<circle cx="11" cy="13" r="3.6"/><path d="M11 6v1.6M11 18.4V20M4 13h1.6M16.4 13H18M6.1 8.1l1.1 1.1M14.8 16.8l1.1 1.1M15.9 8.1l-1.1 1.1M7.2 16.8l-1.1 1.1"/><circle cx="19" cy="5.5" r="2.4" stroke="#2ee58d" stroke-width="1.8"/>`,
   saturation: `<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor" stroke="none"/>`,
@@ -207,6 +211,12 @@ class RSKLD10Card extends HTMLElement {
       laser_breathe: false,
       white_enabled: false,
     };
+    this._draftPreset = {
+      name: "",
+      include_audio: true,
+      include_sleep_timer: true,
+    };
+    this._lastSavedPresetsSig = null;
     this._built = false;
   }
 
@@ -366,6 +376,7 @@ class RSKLD10Card extends HTMLElement {
         white_noise_track: `select.${base}_white_noise_track`,
         loop_mode: `select.${base}_loop_mode`,
         rhythm_scene: `select.${base}_music_rhythm_scene`,
+        saved_preset: `select.${base}_saved_preset`,
         white_brightness: `number.${base}_white_brightness`,
         colour_brightness: `number.${base}_colour_brightness`,
         colour_saturation: `number.${base}_colour_saturation`,
@@ -386,6 +397,21 @@ class RSKLD10Card extends HTMLElement {
     const oceanEid = entitiesByKey.ocean_wave;
     const oceanState = (oceanEid && states[oceanEid]) || primaryObj;
     const attrs = (oceanState && oceanState.attributes) || {};
+    const savedPresetEid = entitiesByKey.saved_preset;
+    const savedPresetObj = savedPresetEid && states[savedPresetEid];
+    let savedPresets = Array.isArray(attrs.saved_presets)
+      ? attrs.saved_presets.filter(Boolean)
+      : [];
+    if (
+      !savedPresets.length &&
+      savedPresetObj &&
+      savedPresetObj.attributes &&
+      Array.isArray(savedPresetObj.attributes.options)
+    ) {
+      savedPresets = savedPresetObj.attributes.options.filter(
+        (opt) => opt && opt !== "(No saved presets)"
+      );
+    }
 
     const state = {
       found: Boolean(oceanState || Object.keys(entitiesByKey).length > 0),
@@ -430,9 +456,11 @@ class RSKLD10Card extends HTMLElement {
         attrs.sleep_timer_remaining_minutes ?? 0
       ),
       active_effect: attrs.active_effect || attrs.effect || null,
+      saved_presets: savedPresets,
+      active_saved_preset: attrs.active_saved_preset || null,
     };
 
-    return { entitiesByKey, state };
+    return { entitiesByKey, state, targetAddress };
   }
 
   _showToast(msg) {
@@ -479,7 +507,12 @@ class RSKLD10Card extends HTMLElement {
 
   _callDomainService(service, data = {}) {
     if (!this._hass) return;
-    this._hass.callService("rs_kld10", service, data);
+    const { targetAddress } = this._resolveDevice();
+    const payload =
+      targetAddress && service !== "delete_preset" && !data.address && !data.device_id
+        ? { address: targetAddress, ...data }
+        : data;
+    this._hass.callService("rs_kld10", service, payload);
   }
 
   _buildDOM() {
@@ -553,6 +586,134 @@ class RSKLD10Card extends HTMLElement {
         .conn-dot.offline {
           background: #ff5252;
           box-shadow: none;
+        }
+        .topbar-actions {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-shrink: 0;
+        }
+        .preset-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 5px 11px;
+          border-radius: 999px;
+          font-size: 0.74rem;
+          font-weight: 600;
+          background: rgba(255, 255, 255, 0.08);
+          color: #e4eeff;
+          border: 1px solid rgba(255, 255, 255, 0.18);
+          cursor: pointer;
+          transition: all 0.18s ease;
+          max-width: 146px;
+        }
+        .preset-pill:hover, .preset-pill.active {
+          background: rgba(46, 229, 141, 0.16);
+          color: var(--mint);
+          border-color: rgba(46, 229, 141, 0.45);
+        }
+        .preset-pill-text {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .saved-strip {
+          display: none;
+          align-items: center;
+          gap: 6px;
+          overflow-x: auto;
+          padding: 2px 0 6px;
+          margin: -2px 0 8px;
+        }
+        .saved-strip.has-items {
+          display: flex;
+        }
+        .saved-chip {
+          flex: 0 0 auto;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 4px 10px;
+          border-radius: 999px;
+          background: rgba(255, 255, 255, 0.07);
+          border: 1px solid rgba(255, 255, 255, 0.16);
+          color: #e7f0ff;
+          font-size: 0.72rem;
+          font-weight: 500;
+          cursor: pointer;
+          transition: all 0.16s ease;
+        }
+        .saved-chip.active {
+          background: rgba(46, 229, 141, 0.2);
+          border-color: var(--mint);
+          color: var(--mint);
+          font-weight: 600;
+        }
+        .saved-chip.save-new {
+          background: transparent;
+          border-style: dashed;
+          color: var(--text-muted);
+        }
+        .preset-save-card {
+          background: rgba(5, 12, 30, 0.52);
+          border: 1px solid rgba(130, 175, 255, 0.18);
+          border-radius: 14px;
+          padding: 12px;
+          margin-bottom: 14px;
+        }
+        .preset-hint {
+          font-size: 0.75rem;
+          color: var(--text-muted);
+          line-height: 1.4;
+          margin: 0 0 10px;
+        }
+        .preset-check-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          font-size: 0.78rem;
+          color: #e4eeff;
+          padding: 5px 0;
+        }
+        .preset-list {
+          display: flex;
+          flex-direction: column;
+          gap: 7px;
+          max-height: 180px;
+          overflow-y: auto;
+        }
+        .preset-item {
+          display: grid;
+          grid-template-columns: 1fr 34px;
+          gap: 6px;
+          align-items: center;
+        }
+        .preset-del-btn {
+          width: 34px;
+          height: 36px;
+          border-radius: 10px;
+          border: 1px solid rgba(255, 82, 82, 0.3);
+          background: rgba(255, 82, 82, 0.12);
+          color: #ff8a80;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          padding: 0;
+        }
+        .yaml-hint {
+          margin-top: 12px;
+          padding: 8px 10px;
+          border-radius: 10px;
+          background: rgba(3, 8, 20, 0.72);
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          font-family: Consolas, Monaco, monospace;
+          font-size: 0.71rem;
+          color: #b9d2ff;
+          white-space: pre-wrap;
+          user-select: text;
+          -webkit-user-select: text;
         }
         .timer-pill {
           display: none;
@@ -1445,9 +1606,14 @@ class RSKLD10Card extends HTMLElement {
               <span id="connText">BLE Proxy Connected</span>
             </div>
           </div>
-          <button class="timer-pill" id="timerBadge" title="Sleep Timer Remaining">
-            ${svgIcon("timer", 14)} <span id="timerBadgeText">0m</span>
-          </button>
+          <div class="topbar-actions">
+            <button class="timer-pill" id="timerBadge" title="Sleep Timer Remaining">
+              ${svgIcon("timer", 14)} <span id="timerBadgeText">0m</span>
+            </button>
+            <button class="preset-pill" id="btnPresets" title="Save or Recall Stored Device Presets">
+              ${svgIcon("bookmark", 14)} <span class="preset-pill-text" id="presetsBtnText">Presets</span>
+            </button>
+          </div>
         </div>
 
         <!-- Active Page Name, Vendor 4-Pill Dots & Direct Tab Bar -->
@@ -1460,6 +1626,9 @@ class RSKLD10Card extends HTMLElement {
             ${PAGES.map((name, i) => `<button class="tab-btn" data-page="${i}">${name}</button>`).join("")}
           </div>
         </div>
+
+        <!-- One-Tap Saved Preset Bar (shown once at least 1 preset is saved) -->
+        <div class="saved-strip" id="savedPresetsStrip"></div>
 
         <!-- Main 4-Tab Viewport -->
         <div class="viewport" id="viewport">
@@ -1901,6 +2070,9 @@ class RSKLD10Card extends HTMLElement {
     root.getElementById("timerBadge").addEventListener("click", () =>
       this._openModal("timer")
     );
+    root.getElementById("btnPresets").addEventListener("click", () =>
+      this._openModal("presets")
+    );
 
     root.querySelectorAll("[data-cat]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -2134,6 +2306,8 @@ class RSKLD10Card extends HTMLElement {
       });
     } else if (kind === "custom_scene") {
       this._renderCustomSceneModal(sheet);
+    } else if (kind === "presets") {
+      this._renderPresetsModal(sheet);
     }
 
     const closeBtn = sheet.querySelector("#sheetClose");
@@ -2244,6 +2418,158 @@ class RSKLD10Card extends HTMLElement {
     });
   }
 
+  _escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  _renderSavedPresetsStrip(state) {
+    const strip = this.shadowRoot.getElementById("savedPresetsStrip");
+    if (!strip) return;
+    const names = state.saved_presets || [];
+    const sig = `${names.join("\u0001")}::${state.active_saved_preset || ""}`;
+    if (this._lastSavedPresetsSig === sig) return;
+    this._lastSavedPresetsSig = sig;
+
+    strip.classList.toggle("has-items", names.length > 0);
+    if (!names.length) {
+      strip.innerHTML = "";
+      return;
+    }
+    strip.innerHTML =
+      names
+        .map((n) => {
+          const isAct = state.active_saved_preset === n;
+          return `<button class="saved-chip ${isAct ? "active" : ""}" data-preset-activate="${this._escapeHtml(n)}">${svgIcon(isAct ? "check" : "bookmark", 12)} <span>${this._escapeHtml(n)}</span></button>`;
+        })
+        .join("") +
+      `<button class="saved-chip save-new" id="btnStripSaveNew" title="Save Current Setup">${svgIcon("plus", 12)} <span>Save</span></button>`;
+
+    strip.querySelectorAll("[data-preset-activate]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.presetActivate;
+        this._callDomainService("activate_preset", { name });
+        this._showToast(`Recalling "${name}"...`);
+      });
+    });
+    const saveNew = strip.querySelector("#btnStripSaveNew");
+    if (saveNew) {
+      saveNew.addEventListener("click", () => this._openModal("presets"));
+    }
+  }
+
+  _renderPresetsModal(sheet) {
+    const { state } = this._resolveDevice();
+    const dp = this._draftPreset;
+    const names = state.saved_presets || [];
+    const exampleName = state.active_saved_preset || names[0] || "Bedtime";
+
+    sheet.innerHTML = `
+      <div class="sheet-head">
+        <span class="sheet-title">Saved Presets & Automation Setup</span>
+        <button class="sheet-close" id="sheetClose">${svgIcon("close", 18)}</button>
+      </div>
+
+      <div class="preset-save-card">
+        <p class="preset-hint">
+          Dial in your Ocean Wave, Star laser, Music/White Noise, and Sleep Timer settings, then save them as a named preset to recall anytime or from Home Assistant automations.
+        </p>
+        <input class="field-input" id="presetNameInput" placeholder="Preset name (e.g. Bedtime, Movie Nebula)" value="${this._escapeHtml(dp.name)}" />
+        <div class="preset-check-row">
+          <span>Include Audio / White Noise</span>
+          <button class="pill-switch ${dp.include_audio ? "on" : ""}" id="swPresetAudio"></button>
+        </div>
+        <div class="preset-check-row">
+          <span>Include Countdown Sleep Timer</span>
+          <button class="pill-switch ${dp.include_sleep_timer ? "on" : ""}" id="swPresetTimer"></button>
+        </div>
+        <button class="action-btn primary" id="btnSaveCurrentPreset">Save Current Device Setup</button>
+      </div>
+
+      <div style="font-size:0.8rem;font-weight:600;margin-bottom:8px;color:#dce7ff;">
+        Stored Presets (${names.length})
+      </div>
+      <div class="preset-list">
+        ${
+          names.length
+            ? names
+                .map((n) => {
+                  const isAct = state.active_saved_preset === n;
+                  const esc = this._escapeHtml(n);
+                  return `
+                  <div class="preset-item">
+                    <button class="opt-btn ${isAct ? "active" : ""}" data-modal-activate="${esc}">
+                      ${svgIcon(isAct ? "check" : "bookmark", 16)}
+                      <span>${esc}</span>
+                    </button>
+                    <button class="preset-del-btn" data-modal-delete="${esc}" title="Delete ${esc}">
+                      ${svgIcon("trash", 15)}
+                    </button>
+                  </div>`;
+                })
+                .join("")
+            : `<div style="font-size:0.77rem;color:var(--text-muted);padding:6px 2px;">No presets saved yet. Enter a name above and tap Save Current Device Setup.</div>`
+        }
+      </div>
+
+      <div class="yaml-hint">action: rs_kld10.activate_preset
+data:
+  name: "${this._escapeHtml(exampleName)}"</div>
+    `;
+
+    sheet.querySelector("#sheetClose").addEventListener("click", () =>
+      this._closeModal()
+    );
+    const nameInp = sheet.querySelector("#presetNameInput");
+    nameInp.addEventListener("input", (e) => {
+      dp.name = e.target.value;
+    });
+    sheet.querySelector("#swPresetAudio").addEventListener("click", () => {
+      dp.include_audio = !dp.include_audio;
+      this._renderPresetsModal(sheet);
+    });
+    sheet.querySelector("#swPresetTimer").addEventListener("click", () => {
+      dp.include_sleep_timer = !dp.include_sleep_timer;
+      this._renderPresetsModal(sheet);
+    });
+    sheet.querySelector("#btnSaveCurrentPreset").addEventListener("click", () => {
+      const trimmed = (dp.name || "").trim();
+      if (!trimmed) {
+        this._showToast("Enter a preset name first");
+        nameInp.focus();
+        return;
+      }
+      this._callDomainService("save_preset", {
+        name: trimmed,
+        include_audio: dp.include_audio,
+        include_sleep_timer: dp.include_sleep_timer,
+      });
+      dp.name = "";
+      this._showToast(`Saved preset "${trimmed}"`);
+      this._closeModal();
+    });
+
+    sheet.querySelectorAll("[data-modal-activate]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.modalActivate;
+        this._callDomainService("activate_preset", { name });
+        this._showToast(`Activated "${name}"`);
+        this._closeModal();
+      });
+    });
+    sheet.querySelectorAll("[data-modal-delete]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.modalDelete;
+        this._callDomainService("delete_preset", { name });
+        this._showToast(`Deleted "${name}"`);
+        this._closeModal();
+      });
+    });
+  }
+
   _closeModal() {
     this._activeModal = null;
     const backdrop = this.shadowRoot.getElementById("modalBackdrop");
@@ -2283,6 +2609,18 @@ class RSKLD10Card extends HTMLElement {
       root.getElementById("timerBadgeText").textContent =
         h > 0 ? `${h}h ${m}m` : `${m}m`;
     }
+
+    const presetsBtn = root.getElementById("btnPresets");
+    const presetsTxt = root.getElementById("presetsBtnText");
+    if (presetsBtn && presetsTxt) {
+      presetsBtn.classList.toggle("active", Boolean(state.active_saved_preset));
+      presetsTxt.textContent = state.active_saved_preset
+        ? state.active_saved_preset
+        : state.saved_presets.length
+        ? `Presets (${state.saved_presets.length})`
+        : "Presets";
+    }
+    this._renderSavedPresetsStrip(state);
 
     root.getElementById("pageName").textContent = PAGES[this._activePage];
     root.querySelectorAll(".dot-pill").forEach((el, i) =>

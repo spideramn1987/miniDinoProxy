@@ -68,7 +68,7 @@
     <div id="bleLog"></div>
   </div>
 
-  <script src="../custom_components/rs_kld10/frontend/rs-kld10-card.js"></script>
+  <script src="./rs-kld10-card.js"></script>
   <script>
     const ADDR = "58:42:00:01:4F:C0";
     const sim = {
@@ -96,6 +96,48 @@
       all_loop: true,
       sleep_timer_remaining_minutes: 0,
       active_effect: null,
+      saved_presets: ["Bedtime", "Movie Nebula"],
+      active_saved_preset: null,
+    };
+    const presetStore = {
+      Bedtime: {
+        master_power: true,
+        ocean_power: true,
+        white_switch: false,
+        rgb_switch: true,
+        laser_switch: true,
+        rgb_brightness: 25,
+        star_brightness: 40,
+        rgb_color: [30, 0, 140],
+        rgb_saturation: 100,
+        ocean_breathe: true,
+        star_breathe: true,
+        wave_speed: 1,
+        white_noise_mode: true,
+        white_noise_track: 0,
+        audio_playing: true,
+        volume: 10,
+        sleep_timer_remaining_minutes: 60,
+        active_effect: null,
+      },
+      "Movie Nebula": {
+        master_power: true,
+        ocean_power: true,
+        white_switch: false,
+        rgb_switch: true,
+        laser_switch: false,
+        rgb_brightness: 45,
+        star_brightness: 20,
+        rgb_color: [180, 0, 255],
+        rgb_saturation: 100,
+        ocean_breathe: false,
+        star_breathe: false,
+        wave_speed: 2,
+        white_noise_mode: false,
+        audio_playing: false,
+        sleep_timer_remaining_minutes: 0,
+        active_effect: "Dual: RB",
+      },
     };
 
     const DUAL_HEX = {
@@ -183,7 +225,30 @@
           } else if (domain === "rs_kld10" && service === "set_custom_scene") {
             sim.master_power = true;
             sim.active_effect = "Custom Scene";
+            sim.active_saved_preset = null;
             logTx(`rs_kld10.set_custom_scene(${data.colors.length} stops)`, [0x5a, 0x18, 0x06, data.laser_brightness || 80]);
+          } else if (domain === "rs_kld10" && service === "save_preset") {
+            const snap = JSON.parse(JSON.stringify(sim));
+            delete snap.saved_presets;
+            delete snap.active_saved_preset;
+            presetStore[data.name] = snap;
+            if (!sim.saved_presets.includes(data.name)) {
+              sim.saved_presets = [...sim.saved_presets, data.name].sort();
+            }
+            sim.active_saved_preset = data.name;
+            logTx(`rs_kld10.save_preset("${data.name}")`, [0x5a, 0x22]);
+          } else if (domain === "rs_kld10" && service === "activate_preset") {
+            const snap = presetStore[data.name];
+            if (snap) {
+              Object.assign(sim, JSON.parse(JSON.stringify(snap)));
+              sim.active_saved_preset = data.name;
+              logTx(`rs_kld10.activate_preset("${data.name}")`, [0x5a, 0x23, sim.master_power ? 1 : 0]);
+            }
+          } else if (domain === "rs_kld10" && service === "delete_preset") {
+            delete presetStore[data.name];
+            sim.saved_presets = sim.saved_presets.filter((n) => n !== data.name);
+            if (sim.active_saved_preset === data.name) sim.active_saved_preset = null;
+            logTx(`rs_kld10.delete_preset("${data.name}")`, [0x00]);
           } else if (key === "ocean_wave" && data.rgb_color) {
             sim.master_power = true;
             sim.ocean_power = true;

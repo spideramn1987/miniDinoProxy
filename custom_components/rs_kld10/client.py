@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import datetime, timezone
 import logging
+import time
+from typing import Any
 
 from bleak import BleakClient
 from bleak.backends.characteristic import BleakGATTCharacteristic
@@ -60,9 +63,13 @@ from .protocol import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# Minimum spacing between GATT Write Without Response frames so ESPHome BLE proxies
+# and the projector's JieLi BLE+Audio SoC ring buffer never overflow on bursts.
+MIN_WRITE_INTERVAL_SEC = 0.09
+
 
 class RSKLD10Coordinator:
-    """Manage BLE connection, notifications, and command serialization for an RS-KLD10."""
+    """Manage BLE connection, notifications, presets, and command serialization for an RS-KLD10."""
 
     def __init__(self, hass: HomeAssistant, address: str, name: str) -> None:
         """Initialize the RS-KLD10 BLE coordinator."""
@@ -73,6 +80,8 @@ class RSKLD10Coordinator:
         self._client: BleakClient | None = None
         self._connect_lock = asyncio.Lock()
         self._write_lock = asyncio.Lock()
+        self._last_write_ts: float = 0.0
+        self._status_event = asyncio.Event()
         self._listeners: set[Callable[[], None]] = set()
         self._reconnect_task: asyncio.Task[None] | None = None
         self._stopping = False
@@ -201,6 +210,7 @@ class RSKLD10Coordinator:
         """Handle incoming 0xFFE2 GATT notifications from the projector."""
         _LOGGER.debug("RS-KLD10 (%s) RX: %s", self.address, data.hex(" "))
         if apply_notification(self.state, data):
+            self.hass.loop.call_soon_threadsafe(self._status_event.set)
             self.hass.loop.call_soon_threadsafe(self._async_notify_listeners)
 
     async def async_ensure_connected(self) -> BleakClient:
@@ -235,27 +245,45 @@ class RSKLD10Coordinator:
             self._client = client
             self.state.connected = True
 
-            # Sync wall clock (0x02) and request full 26-byte status snapshot (0x22)
+            # Sync wall clock (0x02); note 0x02 automatically triggers a 26-byte 5A 22 reply
             await client.write_gatt_char(
                 WRITE_CHAR_UUID, encode_time_sync(), response=False
             )
-            await asyncio.sleep(0.08)
-            await client.write_gatt_char(
-                WRITE_CHAR_UUID, encode_query_status(), response=False
-            )
+            self._last_write_ts = time.monotonic()
             self._async_notify_listeners()
             return client
 
     async def async_send(self, payload: bytes) -> None:
-        """Write a raw command frame to 0xFFE1 (Write Without Response)."""
+        """Write a raw command frame to 0xFFE1 with inter-packet rate limiting and stale-handle recovery."""
         async with self._write_lock:
-            client = await self.async_ensure_connected()
-            _LOGGER.debug(
-                "RS-KLD10 (%s) TX: %s", self.address, payload.hex(" ")
-            )
-            await client.write_gatt_char(
-                WRITE_CHAR_UUID, payload, response=False
-            )
+            elapsed = time.monotonic() - self._last_write_ts
+            if elapsed < MIN_WRITE_INTERVAL_SEC:
+                await asyncio.sleep(MIN_WRITE_INTERVAL_SEC - elapsed)
+
+            for attempt in range(2):
+                client = await self.async_ensure_connected()
+                try:
+                    _LOGGER.debug(
+                        "RS-KLD10 (%s) TX: %s", self.address, payload.hex(" ")
+                    )
+                    await client.write_gatt_char(
+                        WRITE_CHAR_UUID, payload, response=False
+                    )
+                    self._last_write_ts = time.monotonic()
+                    break
+                except (BleakError, TimeoutError) as err:
+                    _LOGGER.warning(
+                        "RS-KLD10 (%s) write failed (attempt %d): %s",
+                        self.address,
+                        attempt + 1,
+                        err,
+                    )
+                    self._client = None
+                    self.state.connected = False
+                    if attempt == 1:
+                        raise
+                    await asyncio.sleep(0.25)
+
         self._async_notify_listeners()
 
     @callback
@@ -270,19 +298,21 @@ class RSKLD10Coordinator:
 
     async def async_refresh_status(self) -> None:
         """Poll 26-byte status packet (5A 22)."""
+        self._status_event.clear()
         await self.async_send(encode_query_status())
 
     async def async_set_master_power(self, on: bool) -> None:
         """Turn entire projector on or off (5A 23)."""
         self.state.master_power = on
+        self.state.active_saved_preset = None
         await self.async_send(encode_master_power(on))
 
     async def async_set_ocean_power(self, on: bool) -> None:
         """Turn Ocean Wave LEDs on or off as a group without affecting Star Laser (5A 24)."""
         if on and not self.state.master_power:
             await self.async_set_master_power(True)
-            await asyncio.sleep(0.05)
         self.state.ocean_power = on
+        self.state.active_saved_preset = None
         await self.async_send(encode_ocean_power(on))
 
     async def async_set_channels(
@@ -298,20 +328,22 @@ class RSKLD10Coordinator:
         new_laser = self.state.laser_switch if laser is None else laser
         if (new_w or new_rgb or new_laser) and not self.state.master_power:
             await self.async_set_master_power(True)
-            await asyncio.sleep(0.05)
         if (new_w or new_rgb) and not self.state.ocean_power:
             self.state.ocean_power = True
             await self.async_send(encode_ocean_power(True))
-            await asyncio.sleep(0.05)
         self.state.white_switch = new_w
         self.state.rgb_switch = new_rgb
         self.state.laser_switch = new_laser
+        self.state.active_saved_preset = None
         await self.async_send(encode_channels(new_w, new_rgb, new_laser))
 
     async def async_set_white_brightness(self, percent: int) -> None:
         """Set White LED brightness 1-100% (5A 03)."""
         self.state.white_brightness = max(1, min(100, percent))
-        await self.async_send(encode_white_brightness(self.state.white_brightness))
+        self.state.active_saved_preset = None
+        await self.async_send(
+            encode_white_brightness(self.state.white_brightness)
+        )
 
     async def async_set_rgb_color(
         self, r: int, g: int, b: int, mode: int = COLOR_MODE_WHEEL
@@ -319,14 +351,12 @@ class RSKLD10Coordinator:
         """Set Ocean Wave RGB color (5A 04)."""
         if not self.state.master_power:
             await self.async_set_master_power(True)
-            await asyncio.sleep(0.05)
         if not self.state.ocean_power:
             await self.async_set_ocean_power(True)
-            await asyncio.sleep(0.05)
         if not self.state.rgb_switch:
             await self.async_set_channels(rgb=True)
-            await asyncio.sleep(0.05)
         self.state.rgb_color = (r, g, b)
+        self.state.active_saved_preset = None
         if mode == COLOR_MODE_WHEEL:
             self.state.active_effect = None
         elif mode == COLOR_MODE_WITH_WHITE:
@@ -344,45 +374,52 @@ class RSKLD10Coordinator:
             raise ValueError(f"Unsupported dual-color preset: {preset}")
         if not self.state.master_power:
             await self.async_set_master_power(True)
-            await asyncio.sleep(0.05)
         if not self.state.ocean_power:
             await self.async_set_ocean_power(True)
-            await asyncio.sleep(0.05)
         r, g, b, mode = DUAL_COLOR_PRESETS[canonical]
         self.state.rgb_color = (r, g, b)
         self.state.rgb_switch = True
         self.state.white_switch = mode == COLOR_MODE_WITH_WHITE
         self.state.active_effect = canonical
+        self.state.active_saved_preset = None
         await self.async_send(encode_dual_color(canonical))
 
     async def async_set_rgb_brightness(self, percent: int) -> None:
         """Set Ocean Wave RGB brightness 1-100% (5A 05)."""
         self.state.rgb_brightness = max(1, min(100, percent))
+        self.state.active_saved_preset = None
         await self.async_send(encode_rgb_brightness(self.state.rgb_brightness))
 
     async def async_set_rgb_saturation(self, percent: int) -> None:
         """Set Ocean Wave RGB saturation 1-100% (5A 06 00)."""
         self.state.rgb_saturation = max(1, min(100, percent))
+        self.state.active_saved_preset = None
         await self.async_send(encode_rgb_saturation(self.state.rgb_saturation))
 
     async def async_set_star_brightness(self, percent: int) -> None:
         """Set green Star Laser brightness 1-100% (5A 06 01)."""
         self.state.star_brightness = max(1, min(100, percent))
-        await self.async_send(encode_star_brightness(self.state.star_brightness))
+        self.state.active_saved_preset = None
+        await self.async_send(
+            encode_star_brightness(self.state.star_brightness)
+        )
 
     async def async_set_wave_speed(self, speed: int) -> None:
         """Set Ocean Wave motor speed 0-3 (5A 07)."""
         self.state.wave_speed = max(0, min(3, speed))
+        self.state.active_saved_preset = None
         await self.async_send(encode_wave_speed(self.state.wave_speed))
 
     async def async_set_ocean_breathe(self, on: bool) -> None:
         """Toggle Ocean Wave breathing mode (5A 08 00)."""
         self.state.ocean_breathe = on
+        self.state.active_saved_preset = None
         await self.async_send(encode_ocean_breathe(on))
 
     async def async_set_star_breathe(self, on: bool) -> None:
         """Toggle Star Laser breathing mode (5A 08 01)."""
         self.state.star_breathe = on
+        self.state.active_saved_preset = None
         await self.async_send(encode_star_breathe(on))
 
     async def async_set_preset_scene(
@@ -395,7 +432,6 @@ class RSKLD10Coordinator:
         """Activate one of the 48 built-in preset scenes (5A 17 <cat> <idx>)."""
         if not self.state.master_power:
             await self.async_set_master_power(True)
-            await asyncio.sleep(0.05)
 
         if scene_name is not None:
             if scene_name not in PRESET_SCENES:
@@ -409,8 +445,11 @@ class RSKLD10Coordinator:
                     self.state.active_effect = k
                     break
         else:
-            raise ValueError("Provide either scene_name or both category and index")
+            raise ValueError(
+                "Provide either scene_name or both category and index"
+            )
 
+        self.state.active_saved_preset = None
         await self.async_send(encode_preset_scene(cat, idx))
 
     async def async_set_custom_scene(
@@ -419,14 +458,19 @@ class RSKLD10Coordinator:
         """Upload and activate a custom multi-step scene (5A 18 ...)."""
         if not self.state.master_power:
             await self.async_set_master_power(True)
-            await asyncio.sleep(0.05)
         self.state.active_effect = "Custom Scene"
+        self.state.active_saved_preset = None
+        self.state.last_custom_scene = {
+            "colors": [list(c) for c in colors],
+            **kwargs,
+        }
         payload = encode_custom_scene(colors, **kwargs)  # type: ignore[arg-type]
         await self.async_send(payload)
 
     async def async_set_audio_source(self, white_noise: bool) -> None:
         """Switch between Bluetooth speaker (False) and Built-in White Noise (True) (5A 26)."""
         self.state.white_noise_mode = white_noise
+        self.state.active_saved_preset = None
         await self.async_send(encode_audio_source(white_noise))
 
     async def async_set_white_noise_track(self, track_idx: int) -> None:
@@ -434,46 +478,59 @@ class RSKLD10Coordinator:
         self.state.white_noise_mode = True
         self.state.white_noise_track = max(0, min(7, track_idx))
         self.state.audio_playing = True
-        await self.async_send(encode_white_noise_track(self.state.white_noise_track))
+        self.state.active_saved_preset = None
+        await self.async_send(
+            encode_white_noise_track(self.state.white_noise_track)
+        )
 
     async def async_set_loop_mode(self, all_loop: bool) -> None:
         """Set white noise loop mode: False = Single Repeat, True = All Loop (5A 28)."""
         self.state.all_loop = all_loop
+        self.state.active_saved_preset = None
         await self.async_send(encode_loop_mode(all_loop))
 
     async def async_audio_play_pause(self) -> None:
         """Toggle audio playback (5A 0A 00)."""
         self.state.audio_playing = not self.state.audio_playing
+        self.state.active_saved_preset = None
         await self.async_send(encode_audio_transport(TRANSPORT_PLAY_PAUSE))
 
     async def async_audio_previous(self) -> None:
         """Skip to previous track (5A 0A 01)."""
         self.state.audio_playing = True
+        self.state.active_saved_preset = None
         await self.async_send(encode_audio_transport(TRANSPORT_PREVIOUS))
 
     async def async_audio_next(self) -> None:
         """Skip to next track (5A 0A 02)."""
         self.state.audio_playing = True
+        self.state.active_saved_preset = None
         await self.async_send(encode_audio_transport(TRANSPORT_NEXT))
 
     async def async_set_volume(self, volume: int) -> None:
         """Set speaker volume 0-30 (5A 0E)."""
         self.state.volume = max(0, min(30, volume))
+        self.state.active_saved_preset = None
         await self.async_send(encode_volume(self.state.volume))
 
     async def async_set_sound_reactive(self, on: bool) -> None:
         """Toggle sound-reactive microphone rhythm mode (5A 0C)."""
         self.state.sound_reactive = on
+        self.state.active_saved_preset = None
         await self.async_send(encode_sound_reactive(on))
 
     async def async_set_mic_sensitivity(self, percent: int) -> None:
         """Set microphone sensitivity 0-100% (5A 0B)."""
         self.state.mic_sensitivity = max(0, min(100, percent))
-        await self.async_send(encode_mic_sensitivity(self.state.mic_sensitivity))
+        self.state.active_saved_preset = None
+        await self.async_send(
+            encode_mic_sensitivity(self.state.mic_sensitivity)
+        )
 
     async def async_set_rhythm_scene(self, scene_idx: int) -> None:
         """Set sound-reactive music rhythm scene 0-4 (5A 0D)."""
         self.state.rhythm_scene = max(0, min(4, scene_idx))
+        self.state.active_saved_preset = None
         await self.async_send(encode_rhythm_scene(self.state.rhythm_scene))
 
     async def async_set_sleep_timer(self, minutes: int) -> None:
@@ -484,6 +541,7 @@ class RSKLD10Coordinator:
         mins = max(1, min(240, minutes))
         self.state.sleep_timer_hours = mins // 60
         self.state.sleep_timer_minutes = mins % 60
+        self.state.active_saved_preset = None
         await self.async_send(
             encode_sleep_timer_set(mins, self.state.master_power)
         )
@@ -492,4 +550,237 @@ class RSKLD10Coordinator:
         """Cancel countdown sleep timer (5A 11)."""
         self.state.sleep_timer_hours = 0
         self.state.sleep_timer_minutes = 0
+        self.state.active_saved_preset = None
         await self.async_send(encode_sleep_timer_cancel())
+
+    # -----------------------------------------------------------------------
+    # Snapshot Capture & Stored Preset Recall (for Automations & UI)
+    # -----------------------------------------------------------------------
+
+    async def async_capture_preset(
+        self,
+        *,
+        include_audio: bool = True,
+        include_sleep_timer: bool = True,
+    ) -> dict[str, Any]:
+        """Poll fresh hardware state (if reachable) and return a serializable preset snapshot."""
+        if self.available:
+            try:
+                await self.async_refresh_status()
+                await asyncio.wait_for(self._status_event.wait(), timeout=0.45)
+            except (BleakError, TimeoutError):
+                _LOGGER.debug(
+                    "Using cached state for RS-KLD10 (%s) preset capture",
+                    self.address,
+                )
+
+        st = self.state
+        return {
+            "saved_at": datetime.now(timezone.utc).isoformat(),
+            "master_power": st.master_power,
+            "ocean_power": st.ocean_power,
+            "white_switch": st.white_switch,
+            "rgb_switch": st.rgb_switch,
+            "laser_switch": st.laser_switch,
+            "white_brightness": st.white_brightness,
+            "rgb_brightness": st.rgb_brightness,
+            "star_brightness": st.star_brightness,
+            "rgb_color": list(st.rgb_color),
+            "rgb_saturation": st.rgb_saturation,
+            "ocean_breathe": st.ocean_breathe,
+            "star_breathe": st.star_breathe,
+            "wave_speed": st.wave_speed,
+            "active_effect": st.active_effect,
+            "custom_scene": (
+                st.last_custom_scene
+                if st.active_effect == "Custom Scene"
+                else None
+            ),
+            "sound_reactive": st.sound_reactive,
+            "mic_sensitivity": st.mic_sensitivity,
+            "rhythm_scene": st.rhythm_scene,
+            "include_audio": include_audio,
+            "white_noise_mode": st.white_noise_mode,
+            "white_noise_track": st.white_noise_track,
+            "all_loop": st.all_loop,
+            "audio_playing": st.audio_playing,
+            "volume": st.volume,
+            "include_sleep_timer": include_sleep_timer,
+            "sleep_timer_minutes": st.sleep_timer_remaining_minutes,
+        }
+
+    async def async_apply_preset(
+        self, preset_name: str, data: dict[str, Any]
+    ) -> None:
+        """Apply a stored preset snapshot cleanly with rate-limited BLE commands."""
+        _LOGGER.info(
+            "Applying RS-KLD10 preset '%s' to %s", preset_name, self.address
+        )
+        master_on = bool(data.get("master_power", True))
+        if not master_on:
+            self.state.master_power = False
+            await self.async_send(encode_master_power(False))
+            if data.get("include_sleep_timer", True):
+                mins = int(data.get("sleep_timer_minutes", 0))
+                if mins > 0:
+                    await self.async_send(encode_sleep_timer_set(mins, False))
+                else:
+                    await self.async_send(encode_sleep_timer_cancel())
+            self.state.active_saved_preset = preset_name
+            self._async_notify_listeners()
+            return
+
+        # 1. Ensure Master Power is ON (always transmit in case physical power changed)
+        self.state.master_power = True
+        await self.async_send(encode_master_power(True))
+
+        effect: str | None = data.get("active_effect")
+        ocean_on = bool(data.get("ocean_power", True))
+        white_on = bool(data.get("white_switch", True))
+        rgb_on = bool(data.get("rgb_switch", True))
+        laser_on = bool(data.get("laser_switch", True))
+        w_bri = int(data.get("white_brightness", 100))
+        c_bri = int(data.get("rgb_brightness", 100))
+        s_bri = int(data.get("star_brightness", 100))
+        c_sat = int(data.get("rgb_saturation", 100))
+        rgb = data.get("rgb_color") or [0, 0, 255]
+        r, g, b = int(rgb[0]), int(rgb[1]), int(rgb[2])
+        o_breathe = bool(data.get("ocean_breathe", False))
+        s_breathe = bool(data.get("star_breathe", False))
+        speed = int(data.get("wave_speed", 2))
+
+        # 2. Restore Lighting / Scene Mode
+        if effect and effect in PRESET_SCENES:
+            cat, idx = PRESET_SCENES[effect]
+            self.state.active_effect = effect
+            await self.async_send(encode_preset_scene(cat, idx))
+        elif effect == "Custom Scene" and isinstance(
+            data.get("custom_scene"), dict
+        ):
+            cs = dict(data["custom_scene"])
+            raw_stops = cs.pop("colors", [[0, 128, 255]])
+            stops = [(int(c[0]), int(c[1]), int(c[2])) for c in raw_stops]
+            self.state.active_effect = "Custom Scene"
+            self.state.last_custom_scene = {
+                "colors": [list(c) for c in stops],
+                **cs,
+            }
+            await self.async_send(encode_custom_scene(stops, **cs))
+        elif effect and effect in DUAL_COLOR_PRESETS:
+            self.state.ocean_power = ocean_on
+            await self.async_send(encode_ocean_power(ocean_on))
+            if ocean_on:
+                await self.async_send(encode_dual_color(effect))
+                dr_r, dr_g, dr_b, dr_mode = DUAL_COLOR_PRESETS[effect]
+                white_on = dr_mode == COLOR_MODE_WITH_WHITE
+                rgb_on = True
+                self.state.rgb_color = (dr_r, dr_g, dr_b)
+                await self.async_send(encode_rgb_brightness(c_bri))
+                if white_on:
+                    await self.async_send(encode_white_brightness(w_bri))
+                await self.async_send(encode_ocean_breathe(o_breathe))
+                await self.async_send(encode_wave_speed(speed))
+            await self.async_send(encode_channels(white_on, rgb_on, laser_on))
+            if laser_on:
+                await self.async_send(encode_star_brightness(s_bri))
+                await self.async_send(encode_star_breathe(s_breathe))
+            self.state.active_effect = effect
+        else:
+            # Manual Ocean Wave + Star Laser state
+            self.state.active_effect = None
+            self.state.ocean_power = ocean_on
+            await self.async_send(encode_ocean_power(ocean_on))
+            await self.async_send(encode_channels(white_on, rgb_on, laser_on))
+            if ocean_on:
+                if rgb_on:
+                    self.state.rgb_color = (r, g, b)
+                    await self.async_send(
+                        encode_rgb_color(r, g, b, COLOR_MODE_WHEEL)
+                    )
+                    await self.async_send(encode_rgb_brightness(c_bri))
+                    await self.async_send(encode_rgb_saturation(c_sat))
+                if white_on:
+                    await self.async_send(encode_white_brightness(w_bri))
+                await self.async_send(encode_ocean_breathe(o_breathe))
+                await self.async_send(encode_wave_speed(speed))
+            if laser_on:
+                await self.async_send(encode_star_brightness(s_bri))
+                await self.async_send(encode_star_breathe(s_breathe))
+
+        self.state.white_switch = white_on
+        self.state.rgb_switch = rgb_on
+        self.state.laser_switch = laser_on
+        self.state.white_brightness = w_bri
+        self.state.rgb_brightness = c_bri
+        self.state.star_brightness = s_bri
+        self.state.rgb_saturation = c_sat
+        self.state.ocean_breathe = o_breathe
+        self.state.star_breathe = s_breathe
+        self.state.wave_speed = speed
+
+        # 3. Restore Sound-Reactive Microphone State
+        mic_on = bool(data.get("sound_reactive", False))
+        if mic_on:
+            sens = int(data.get("mic_sensitivity", 50))
+            rhythm = int(data.get("rhythm_scene", 0))
+            self.state.mic_sensitivity = sens
+            self.state.rhythm_scene = rhythm
+            self.state.sound_reactive = True
+            await self.async_send(encode_mic_sensitivity(sens))
+            await self.async_send(encode_rhythm_scene(rhythm))
+            await self.async_send(encode_sound_reactive(True))
+        elif self.state.sound_reactive:
+            self.state.sound_reactive = False
+            await self.async_send(encode_sound_reactive(False))
+
+        # 4. Restore Audio / Built-in White Noise State (if included)
+        if data.get("include_audio", True):
+            vol = int(data.get("volume", self.state.volume))
+            wn_mode = bool(data.get("white_noise_mode", False))
+            wn_track = int(data.get("white_noise_track", 0))
+            all_loop = bool(data.get("all_loop", True))
+            want_play = bool(data.get("audio_playing", False))
+
+            self.state.volume = vol
+            await self.async_send(encode_volume(vol))
+
+            if wn_mode:
+                self.state.white_noise_mode = True
+                self.state.all_loop = all_loop
+                self.state.white_noise_track = wn_track
+                await self.async_send(encode_audio_source(True))
+                await self.async_send(encode_loop_mode(all_loop))
+                if want_play:
+                    self.state.audio_playing = True
+                    await self.async_send(encode_white_noise_track(wn_track))
+                elif self.state.audio_playing:
+                    self.state.audio_playing = False
+                    await self.async_send(
+                        encode_audio_transport(TRANSPORT_PLAY_PAUSE)
+                    )
+            else:
+                if self.state.white_noise_mode:
+                    self.state.white_noise_mode = False
+                    await self.async_send(encode_audio_source(False))
+                if self.state.audio_playing != want_play:
+                    self.state.audio_playing = want_play
+                    await self.async_send(
+                        encode_audio_transport(TRANSPORT_PLAY_PAUSE)
+                    )
+
+        # 5. Restore Countdown Sleep Timer (if included)
+        if data.get("include_sleep_timer", True):
+            mins = int(data.get("sleep_timer_minutes", 0))
+            if mins > 0:
+                self.state.sleep_timer_hours = mins // 60
+                self.state.sleep_timer_minutes = mins % 60
+                await self.async_send(encode_sleep_timer_set(mins, True))
+            else:
+                self.state.sleep_timer_hours = 0
+                self.state.sleep_timer_minutes = 0
+                await self.async_send(encode_sleep_timer_cancel())
+
+        # 6. Mark active preset & query authoritative 26-byte status
+        self.state.active_saved_preset = preset_name
+        await self.async_send(encode_query_status())
+        self._async_notify_listeners()

@@ -1,0 +1,43 @@
+blueprint:
+  name: "RS-KLD10: Activate Saved Projector Preset"
+  description: >-
+    Recalls a named setup previously stored with the RS-KLD10 dashboard card
+    ("Presets -> Save Current Device Setup") or the rs_kld10.save_preset action
+    whenever any chosen Home Assistant trigger fires.
+  domain: automation
+  source_url: https://github.com/spideramn1987/miniDinoProxy/blob/main/blueprints/automation/rs_kld10/activate_saved_preset.yaml
+  input:
+    automation_triggers:
+      name: Triggers
+      description: One or more triggers (time, smart button, bedtime helper, media player state, etc.) that will recall the preset.
+      selector:
+        trigger: {}
+    automation_conditions:
+      name: Optional Conditions
+      description: Optional conditions that must pass before activating the preset.
+      default: []
+      selector:
+        condition: {}
+    preset_name:
+      name: Saved Preset Name
+      description: Exact name of the stored preset (for example "Bedtime" or "Movie Nebula"). Matching is case-insensitive.
+      selector:
+        text: {}
+    target_device:
+      name: Target RS-KLD10 Projector
+      description: Select the RS-KLD10 projector device to apply the preset to.
+      selector:
+        device:
+          integration: rs_kld10
+
+mode: restart
+max_exceeded: silent
+
+triggers: !input automation_triggers
+conditions: !input automation_conditions
+
+actions:
+  - action: rs_kld10.activate_preset
+    data:
+      device_id: !input target_device
+      name: !input preset_name

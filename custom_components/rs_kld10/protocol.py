@@ -82,6 +82,8 @@ class RSKLD10State:
     white_noise_track: int = 0
     all_loop: bool = True
     active_effect: str | None = None
+    active_saved_preset: str | None = None
+    last_custom_scene: dict[str, Any] | None = None
     last_timer_triggered: int | None = None
 
     @property
@@ -164,6 +166,7 @@ class RSKLD10State:
             "sleep_timer_minutes": self.sleep_timer_minutes,
             "sleep_timer_remaining_minutes": self.sleep_timer_remaining_minutes,
             "active_effect": self.active_effect,
+            "active_saved_preset": self.active_saved_preset,
             "last_timer_triggered": self.last_timer_triggered,
         }
 
