@@ -718,27 +718,15 @@ class RSKLD10Coordinator:
         self.state.star_breathe = s_breathe
         self.state.wave_speed = speed
 
-        # 3. Restore Sound-Reactive Microphone State
+        # 3. Restore Audio / Built-in White Noise State (if included)
+        # NOTE: Do NOT send opcode 0x28 (encode_loop_mode / tbPulse) when sound_reactive
+        # is False — HCI snoop capture proved firmware opcode 0x28 forces B[18]
+        # (music_voice_switch / sound-reactive mic mode) ON in hardware!
         mic_on = bool(data.get("sound_reactive", False))
-        if mic_on:
-            sens = int(data.get("mic_sensitivity", 50))
-            rhythm = int(data.get("rhythm_scene", 0))
-            self.state.mic_sensitivity = sens
-            self.state.rhythm_scene = rhythm
-            self.state.sound_reactive = True
-            await self.async_send(encode_mic_sensitivity(sens))
-            await self.async_send(encode_rhythm_scene(rhythm))
-            await self.async_send(encode_sound_reactive(True))
-        elif self.state.sound_reactive:
-            self.state.sound_reactive = False
-            await self.async_send(encode_sound_reactive(False))
-
-        # 4. Restore Audio / Built-in White Noise State (if included)
         if data.get("include_audio", True):
             vol = int(data.get("volume", self.state.volume))
             wn_mode = bool(data.get("white_noise_mode", False))
             wn_track = int(data.get("white_noise_track", 0))
-            all_loop = bool(data.get("all_loop", True))
             want_play = bool(data.get("audio_playing", False))
 
             self.state.volume = vol
@@ -746,27 +734,45 @@ class RSKLD10Coordinator:
 
             if wn_mode:
                 self.state.white_noise_mode = True
-                self.state.all_loop = all_loop
                 self.state.white_noise_track = wn_track
-                await self.async_send(encode_audio_source(True))
-                await self.async_send(encode_loop_mode(all_loop))
                 if want_play:
                     self.state.audio_playing = True
                     await self.async_send(encode_white_noise_track(wn_track))
-                elif self.state.audio_playing:
-                    self.state.audio_playing = False
-                    await self.async_send(
-                        encode_audio_transport(TRANSPORT_PLAY_PAUSE)
-                    )
+                else:
+                    await self.async_send(encode_audio_source(True))
+                    if self.state.audio_playing:
+                        self.state.audio_playing = False
+                        await self.async_send(
+                            encode_audio_transport(TRANSPORT_PLAY_PAUSE)
+                        )
             else:
-                if self.state.white_noise_mode:
+                if self.state.white_noise_mode or not want_play:
                     self.state.white_noise_mode = False
                     await self.async_send(encode_audio_source(False))
-                if self.state.audio_playing != want_play:
-                    self.state.audio_playing = want_play
+                if want_play and not self.state.audio_playing:
+                    self.state.audio_playing = True
                     await self.async_send(
                         encode_audio_transport(TRANSPORT_PLAY_PAUSE)
                     )
+
+        # 4. Restore Sound-Reactive Microphone State AFTER audio commands
+        # Always transmit 5A 0C 00 explicitly when mic_on is False so mic mode
+        # is guaranteed off even if it was active before recalling the preset.
+        if mic_on:
+            all_loop = bool(data.get("all_loop", self.state.all_loop))
+            sens = int(data.get("mic_sensitivity", 50))
+            rhythm = int(data.get("rhythm_scene", 0))
+            self.state.all_loop = all_loop
+            self.state.mic_sensitivity = sens
+            self.state.rhythm_scene = rhythm
+            self.state.sound_reactive = True
+            await self.async_send(encode_loop_mode(all_loop))
+            await self.async_send(encode_mic_sensitivity(sens))
+            await self.async_send(encode_rhythm_scene(rhythm))
+            await self.async_send(encode_sound_reactive(True))
+        else:
+            self.state.sound_reactive = False
+            await self.async_send(encode_sound_reactive(False))
 
         # 5. Restore Countdown Sleep Timer (if included)
         if data.get("include_sleep_timer", True):
