@@ -11,7 +11,7 @@ import voluptuous as vol
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth.match import ADDRESS, BluetoothCallbackMatcher
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_ADDRESS, Platform
+from homeassistant.const import CONF_ADDRESS, EVENT_HOMEASSISTANT_STARTED, Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, device_registry as dr
@@ -69,6 +69,34 @@ def _parse_hex_color(value: str) -> tuple[int, int, int]:
     )
 
 
+async def _async_sync_lovelace_resource_url(
+    hass: HomeAssistant, versioned_url: str
+) -> None:
+    """Update any manual /rs_kld10/rs-kld10-card* Lovelace resource to the new versioned URL."""
+    try:
+        lovelace_data = hass.data.get("lovelace")
+        if lovelace_data is None:
+            return
+        resources = (
+            lovelace_data.get("resources")
+            if isinstance(lovelace_data, dict)
+            else getattr(lovelace_data, "resources", None)
+        )
+        if resources is None or not hasattr(resources, "async_items"):
+            return
+        if hasattr(resources, "loaded") and not resources.loaded:
+            await resources.async_load()
+        for item in list(resources.async_items()):
+            url = str(item.get("url", ""))
+            if url.startswith("/rs_kld10/rs-kld10-card") and url != versioned_url:
+                await resources.async_update_item(item["id"], {"url": versioned_url})
+                _LOGGER.info(
+                    "Updated Lovelace resource %s -> %s", url, versioned_url
+                )
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("Skipping Lovelace resource URL migration: %s", err)
+
+
 async def _async_register_frontend_card(hass: HomeAssistant) -> None:
     """Serve and auto-register the bundled custom:rs-kld10-card Lovelace module."""
     domain_data = hass.data.setdefault(DOMAIN, {})
@@ -79,25 +107,39 @@ async def _async_register_frontend_card(hass: HomeAssistant) -> None:
     if not card_path.is_file():
         return
 
+    versioned_url = f"/rs_kld10/rs-kld10-card-{CARD_VERSION}.js"
+
     try:
         if hasattr(hass, "http") and hass.http is not None:
             try:
                 from homeassistant.components.http import StaticPathConfig
 
                 await hass.http.async_register_static_paths(
-                    [StaticPathConfig(FRONTEND_URL_PATH, str(card_path), True)]
+                    [
+                        StaticPathConfig(versioned_url, str(card_path), False),
+                        StaticPathConfig(FRONTEND_URL_PATH, str(card_path), False),
+                    ]
                 )
             except ImportError:
                 hass.http.register_static_path(
-                    FRONTEND_URL_PATH, str(card_path), cache_headers=True
+                    versioned_url, str(card_path), cache_headers=False
+                )
+                hass.http.register_static_path(
+                    FRONTEND_URL_PATH, str(card_path), cache_headers=False
                 )
 
             from homeassistant.components.frontend import add_extra_js_url
 
-            add_extra_js_url(hass, f"{FRONTEND_URL_PATH}?v={CARD_VERSION}")
+            add_extra_js_url(hass, versioned_url)
+            await _async_sync_lovelace_resource_url(hass, versioned_url)
+
+            async def _on_ha_started(_event: Any) -> None:
+                await _async_sync_lovelace_resource_url(hass, versioned_url)
+
+            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _on_ha_started)
             domain_data[DATA_FRONTEND_LOADED] = True
             _LOGGER.info(
-                "Registered RS-KLD10 Lovelace card at %s", FRONTEND_URL_PATH
+                "Registered RS-KLD10 Lovelace card at %s", versioned_url
             )
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug(
