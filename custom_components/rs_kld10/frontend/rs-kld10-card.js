@@ -7,7 +7,7 @@
  * across Windows, Android, iOS, macOS, Linux, and wall-tablet WebViews.
  */
 
-const CARD_VERSION = "1.1.4";
+const CARD_VERSION = "1.1.5";
 
 const SVG_PATHS = {
   power: `<path d="M12 3v9"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>`,
@@ -2592,12 +2592,14 @@ data:
       connDot.classList.add("offline");
       connText.textContent = "Out of BLE Proxy Range";
     } else {
-      connDot.classList.toggle("offline", !state.connected);
+      connDot.classList.remove("offline");
       connText.textContent = state.connected
         ? state.master_power
           ? "BLE Connected - On"
           : "BLE Connected - Standby"
-        : "BLE Advertising - Ready";
+        : state.master_power
+        ? "BLE Ready - On"
+        : "BLE Ready - Standby";
     }
 
     const rem = state.sleep_timer_remaining_minutes;

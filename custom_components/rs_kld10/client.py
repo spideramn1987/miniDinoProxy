@@ -13,7 +13,7 @@ from bleak import BleakClient
 from bleak.backends.characteristic import BleakGATTCharacteristic
 from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
-from bleak_retry_connector import establish_connection
+from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
 
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant, callback
@@ -54,7 +54,6 @@ from .protocol import (
     encode_sound_reactive,
     encode_star_breathe,
     encode_star_brightness,
-    encode_time_sync,
     encode_volume,
     encode_wave_speed,
     encode_white_brightness,
@@ -69,9 +68,20 @@ MIN_WRITE_INTERVAL_SEC = 0.09
 POWER_ON_SETTLE_SEC = 0.45
 AUDIO_MODE_SETTLE_SEC = 0.45
 
+# Vendor-app-matched GATT connection settle delays & on-demand idle auto-disconnect.
+# Never hold a 24/7 idle GATT slot or run background reconnect loops: periodic uncached
+# GATT rediscovery + immediate writes over ESPHome BLE proxies can reset the projector's
+# JieLi BLE+Audio MCU into a repeating startup beep/blink loop.
+POST_CONNECT_SETTLE_SEC = 0.25
+POST_NOTIFY_SETTLE_SEC = 0.15
+IDLE_DISCONNECT_TIMEOUT_SEC = 25.0
+UNEXPECTED_DISCONNECT_COOLDOWN_SEC = 2.5
+INITIAL_SYNC_DELAY_SEC = 3.0
+STATUS_WAIT_TIMEOUT_SEC = 0.45
+
 
 class RSKLD10Coordinator:
-    """Manage BLE connection, notifications, presets, and command serialization for an RS-KLD10."""
+    """Manage on-demand BLE connection, notifications, presets, and command serialization for an RS-KLD10."""
 
     def __init__(self, hass: HomeAssistant, address: str, name: str) -> None:
         """Initialize the RS-KLD10 BLE coordinator."""
@@ -83,9 +93,15 @@ class RSKLD10Coordinator:
         self._connect_lock = asyncio.Lock()
         self._write_lock = asyncio.Lock()
         self._last_write_ts: float = 0.0
+        self._last_activity_ts: float = 0.0
+        self._last_unexpected_disconnect_ts: float = 0.0
+        self._expected_disconnect = False
+        self._last_known_available: bool | None = None
         self._status_event = asyncio.Event()
         self._listeners: set[Callable[[], None]] = set()
-        self._reconnect_task: asyncio.Task[None] | None = None
+        self._idle_timer_handle: asyncio.TimerHandle | None = None
+        self._idle_disconnect_task: asyncio.Task[None] | None = None
+        self._startup_task: asyncio.Task[None] | None = None
         self._stopping = False
 
     @property
@@ -128,28 +144,140 @@ class RSKLD10Coordinator:
             self.hass, self.address, connectable=True
         )
 
-    async def async_start(self) -> None:
-        """Perform initial non-blocking connection attempt on entry setup."""
-        self._stopping = False
-        self.hass.async_create_background_task(
-            self._async_connect_with_retry(),
-            f"rs_kld10_connect_{self.address}",
+    def _call_on_loop(self, fn: Callable[[], None]) -> None:
+        """Schedule a callback safely on the Home Assistant event loop."""
+        loop = getattr(self.hass, "loop", None)
+        if loop is not None:
+            loop.call_soon_threadsafe(fn)
+        else:
+            fn()
+
+    def _create_task(self, coro: Any, name: str) -> asyncio.Task[None]:
+        """Create a background task via Home Assistant or the active asyncio loop."""
+        if hasattr(self.hass, "async_create_background_task"):
+            return self.hass.async_create_background_task(coro, name)
+        return asyncio.create_task(coro, name=name)
+
+    @callback
+    def _cancel_idle_timer(self) -> None:
+        """Cancel any pending idle auto-disconnect timer."""
+        if self._idle_timer_handle is not None:
+            self._idle_timer_handle.cancel()
+            self._idle_timer_handle = None
+
+    @callback
+    def _reset_idle_timer(self) -> None:
+        """Reset the idle auto-disconnect timer after GATT activity."""
+        self._last_activity_ts = time.monotonic()
+        self._cancel_idle_timer()
+        if self._stopping or IDLE_DISCONNECT_TIMEOUT_SEC <= 0:
+            return
+        loop = getattr(self.hass, "loop", None)
+        if loop is None:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+        self._idle_timer_handle = loop.call_later(
+            IDLE_DISCONNECT_TIMEOUT_SEC, self._schedule_idle_disconnect
         )
+
+    @callback
+    def _schedule_idle_disconnect(self) -> None:
+        """Launch async idle GATT disconnect when the inactivity window expires."""
+        self._idle_timer_handle = None
+        if self._stopping or self._client is None:
+            return
+        if self._idle_disconnect_task and not self._idle_disconnect_task.done():
+            return
+        self._idle_disconnect_task = self._create_task(
+            self._async_idle_disconnect(),
+            f"rs_kld10_idle_disconnect_{self.address}",
+        )
+
+    async def _async_idle_disconnect(self) -> None:
+        """Close the BLE GATT session cleanly after inactivity to free the BLE proxy and prevent MCU resets."""
+        if self._stopping:
+            return
+        if (
+            self._write_lock.locked()
+            or (time.monotonic() - self._last_activity_ts)
+            < IDLE_DISCONNECT_TIMEOUT_SEC
+        ):
+            self._reset_idle_timer()
+            return
+
+        async with self._connect_lock:
+            if (
+                self._stopping
+                or self._write_lock.locked()
+                or (time.monotonic() - self._last_activity_ts)
+                < IDLE_DISCONNECT_TIMEOUT_SEC
+            ):
+                if not self._stopping and self._client is not None:
+                    self._reset_idle_timer()
+                return
+
+            client = self._client
+            if client is None:
+                return
+            _LOGGER.debug(
+                "Closing idle BLE session to RS-KLD10 (%s) after %.0fs of inactivity",
+                self.address,
+                IDLE_DISCONNECT_TIMEOUT_SEC,
+            )
+            self._expected_disconnect = True
+            self._client = None
+            self.state.connected = False
+            if client.is_connected:
+                try:
+                    await client.disconnect()
+                except BleakError:
+                    pass
+
+        self._async_notify_listeners()
+
+    async def async_start(self) -> None:
+        """Perform a single gentle initial status sync on setup, then disconnect when idle."""
+        self._stopping = False
+        self._last_known_available = self.available
+        self._startup_task = self._create_task(
+            self._async_initial_status_sync(),
+            f"rs_kld10_init_sync_{self.address}",
+        )
+
+    async def _async_initial_status_sync(self) -> None:
+        """Read initial 5A 22 hardware status once if visible; never loop in the background."""
+        if INITIAL_SYNC_DELAY_SEC > 0:
+            await asyncio.sleep(INITIAL_SYNC_DELAY_SEC)
+        if self._stopping or self._resolve_ble_device() is None:
+            return
+        try:
+            await self.async_refresh_status()
+            if STATUS_WAIT_TIMEOUT_SEC > 0:
+                await asyncio.wait_for(
+                    self._status_event.wait(), timeout=STATUS_WAIT_TIMEOUT_SEC
+                )
+        except (BleakError, TimeoutError) as err:
+            _LOGGER.debug(
+                "Initial RS-KLD10 (%s) status poll skipped until first command: %s",
+                self.address,
+                err,
+            )
 
     async def async_stop(self) -> None:
         """Disconnect cleanly on config entry unload."""
         self._stopping = True
-        if self._reconnect_task and not self._reconnect_task.done():
-            self._reconnect_task.cancel()
+        self._cancel_idle_timer()
+        for task in (self._startup_task, self._idle_disconnect_task):
+            if task and not task.done():
+                task.cancel()
         async with self._connect_lock:
             client = self._client
+            self._expected_disconnect = True
             self._client = None
             self.state.connected = False
             if client and client.is_connected:
-                try:
-                    await client.stop_notify(NOTIFY_CHAR_UUID)
-                except BleakError:
-                    pass
                 try:
                     await client.disconnect()
                 except BleakError:
@@ -157,54 +285,24 @@ class RSKLD10Coordinator:
         self._async_notify_listeners()
 
     def _on_disconnected(self, _client: BleakClient) -> None:
-        """Handle unexpected BLE disconnect and schedule background reconnect."""
-        _LOGGER.debug("RS-KLD10 (%s) disconnected", self.address)
+        """Handle expected idle disconnect or unexpected link drop without background reconnect storms."""
+        was_expected = self._expected_disconnect
+        self._expected_disconnect = False
         self._client = None
         self.state.connected = False
-        self.hass.loop.call_soon_threadsafe(self._async_notify_listeners)
-        if not self._stopping:
-            self.hass.loop.call_soon_threadsafe(self._schedule_reconnect)
+        if not was_expected and not self._stopping:
+            self._last_unexpected_disconnect_ts = time.monotonic()
+            _LOGGER.debug(
+                "RS-KLD10 (%s) BLE link closed unexpectedly; remaining idle until next command",
+                self.address,
+            )
+        self._call_on_loop(self._on_disconnected_loop)
 
     @callback
-    def _schedule_reconnect(self) -> None:
-        if self._stopping:
-            return
-        if self._reconnect_task and not self._reconnect_task.done():
-            return
-        self._reconnect_task = self.hass.async_create_background_task(
-            self._async_reconnect_loop(),
-            f"rs_kld10_reconnect_{self.address}",
-        )
-
-    async def _async_reconnect_loop(self) -> None:
-        """Retry connecting cleanly when device returns to BLE proxy range."""
-        backoff = 5
-        while not self._stopping and not self.state.connected:
-            await asyncio.sleep(backoff)
-            if self._stopping:
-                return
-            if self._resolve_ble_device() is not None:
-                try:
-                    await self.async_ensure_connected()
-                    return
-                except BleakError as err:
-                    _LOGGER.debug(
-                        "RS-KLD10 (%s) reconnect attempt failed: %s",
-                        self.address,
-                        err,
-                    )
-            backoff = min(backoff * 2, 60)
-
-    async def _async_connect_with_retry(self) -> None:
-        try:
-            await self.async_ensure_connected()
-        except BleakError as err:
-            _LOGGER.warning(
-                "Initial BLE connection to RS-KLD10 (%s) deferred: %s",
-                self.address,
-                err,
-            )
-            self._schedule_reconnect()
+    def _on_disconnected_loop(self) -> None:
+        """Cancel idle timer and refresh listeners on the Home Assistant event loop."""
+        self._cancel_idle_timer()
+        self._async_notify_listeners()
 
     def _on_notification(
         self, _characteristic: BleakGATTCharacteristic, data: bytearray
@@ -212,17 +310,28 @@ class RSKLD10Coordinator:
         """Handle incoming 0xFFE2 GATT notifications from the projector."""
         _LOGGER.debug("RS-KLD10 (%s) RX: %s", self.address, data.hex(" "))
         if apply_notification(self.state, data):
-            self.hass.loop.call_soon_threadsafe(self._status_event.set)
-            self.hass.loop.call_soon_threadsafe(self._async_notify_listeners)
+            self._call_on_loop(self._status_event.set)
+            self._call_on_loop(self._async_notify_listeners)
 
     async def async_ensure_connected(self) -> BleakClient:
-        """Establish a GATT connection and subscribe to 0xFFE2 notifications."""
+        """Establish a service-cached GATT connection on demand and subscribe to 0xFFE2 notifications."""
         if self._client and self._client.is_connected:
+            self._reset_idle_timer()
             return self._client
 
         async with self._connect_lock:
             if self._client and self._client.is_connected:
+                self._reset_idle_timer()
                 return self._client
+
+            if self._last_unexpected_disconnect_ts > 0:
+                since_drop = (
+                    time.monotonic() - self._last_unexpected_disconnect_ts
+                )
+                if since_drop < UNEXPECTED_DISCONNECT_COOLDOWN_SEC:
+                    await asyncio.sleep(
+                        UNEXPECTED_DISCONNECT_COOLDOWN_SEC - since_drop
+                    )
 
             ble_device = self._resolve_ble_device()
             if ble_device is None:
@@ -231,33 +340,35 @@ class RSKLD10Coordinator:
                 )
 
             _LOGGER.debug(
-                "Connecting to RS-KLD10 (%s) via %s",
+                "Connecting on demand to RS-KLD10 (%s) via %s",
                 self.address,
                 ble_device.name or self.name,
             )
+            self._expected_disconnect = False
             client = await establish_connection(
-                BleakClient,
+                BleakClientWithServiceCache,
                 ble_device,
                 self.name,
                 disconnected_callback=self._on_disconnected,
                 ble_device_callback=self._resolve_ble_device,
-                max_attempts=3,
+                max_attempts=2,
             )
+            if POST_CONNECT_SETTLE_SEC > 0:
+                await asyncio.sleep(POST_CONNECT_SETTLE_SEC)
             await client.start_notify(NOTIFY_CHAR_UUID, self._on_notification)
+            if POST_NOTIFY_SETTLE_SEC > 0:
+                await asyncio.sleep(POST_NOTIFY_SETTLE_SEC)
+
             self._client = client
             self.state.connected = True
-
-            # Sync wall clock (0x02); note 0x02 automatically triggers a 26-byte 5A 22 reply
-            self._status_event.clear()
-            await client.write_gatt_char(
-                WRITE_CHAR_UUID, encode_time_sync(), response=False
-            )
             self._last_write_ts = time.monotonic()
+            self._reset_idle_timer()
             self._async_notify_listeners()
             return client
 
     async def async_send(self, payload: bytes) -> None:
-        """Write a raw command frame to 0xFFE1 with inter-packet rate limiting and stale-handle recovery."""
+        """Write a raw command frame to 0xFFE1 on demand with rate limiting and idle auto-disconnect."""
+        self._last_activity_ts = time.monotonic()
         async with self._write_lock:
             elapsed = time.monotonic() - self._last_write_ts
             if elapsed < MIN_WRITE_INTERVAL_SEC:
@@ -273,6 +384,7 @@ class RSKLD10Coordinator:
                         WRITE_CHAR_UUID, payload, response=False
                     )
                     self._last_write_ts = time.monotonic()
+                    self._reset_idle_timer()
                     break
                 except (BleakError, TimeoutError) as err:
                     _LOGGER.warning(
@@ -285,15 +397,19 @@ class RSKLD10Coordinator:
                     self.state.connected = False
                     if attempt == 1:
                         raise
-                    await asyncio.sleep(0.25)
+                    await asyncio.sleep(0.35)
 
         self._async_notify_listeners()
 
     @callback
     def async_handle_advertisement(self) -> None:
-        """Trigger background connect as soon as a BLE proxy sees the device advertise."""
-        if not self.state.connected and not self._stopping:
-            self._schedule_reconnect()
+        """Update passive BLE availability without initiating background GATT connections."""
+        if self._stopping:
+            return
+        now_avail = self.available
+        if now_avail != self._last_known_available:
+            self._last_known_available = now_avail
+            self._async_notify_listeners()
 
     # -----------------------------------------------------------------------
     # High-level Device Control Methods
@@ -575,7 +691,11 @@ class RSKLD10Coordinator:
         if self.available:
             try:
                 await self.async_refresh_status()
-                await asyncio.wait_for(self._status_event.wait(), timeout=0.45)
+                if STATUS_WAIT_TIMEOUT_SEC > 0:
+                    await asyncio.wait_for(
+                        self._status_event.wait(),
+                        timeout=STATUS_WAIT_TIMEOUT_SEC,
+                    )
             except (BleakError, TimeoutError):
                 _LOGGER.debug(
                     "Using cached state for RS-KLD10 (%s) preset capture",
@@ -629,7 +749,11 @@ class RSKLD10Coordinator:
         if self.available:
             try:
                 await self.async_refresh_status()
-                await asyncio.wait_for(self._status_event.wait(), timeout=0.45)
+                if STATUS_WAIT_TIMEOUT_SEC > 0:
+                    await asyncio.wait_for(
+                        self._status_event.wait(),
+                        timeout=STATUS_WAIT_TIMEOUT_SEC,
+                    )
             except (BleakError, TimeoutError):
                 pass
 
@@ -817,5 +941,13 @@ class RSKLD10Coordinator:
 
         # 6. Mark active preset & query authoritative 26-byte status
         self.state.active_saved_preset = preset_name
+        self._status_event.clear()
         await self.async_send(encode_query_status())
+        if STATUS_WAIT_TIMEOUT_SEC > 0:
+            try:
+                await asyncio.wait_for(
+                    self._status_event.wait(), timeout=STATUS_WAIT_TIMEOUT_SEC
+                )
+            except TimeoutError:
+                pass
         self._async_notify_listeners()
