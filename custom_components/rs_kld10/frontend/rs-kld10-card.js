@@ -7,7 +7,7 @@
  * across Windows, Android, iOS, macOS, Linux, and wall-tablet WebViews.
  */
 
-const CARD_VERSION = "1.1.6";
+const CARD_VERSION = "1.1.7";
 
 const SVG_PATHS = {
   power: `<path d="M12 3v9"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>`,

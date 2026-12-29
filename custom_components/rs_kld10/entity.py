@@ -6,7 +6,7 @@ from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceIn
 from homeassistant.helpers.entity import Entity
 
 from .client import RSKLD10Coordinator
-from .const import DOMAIN
+from .const import CARD_VERSION, DOMAIN
 
 
 class RSKLD10Entity(Entity):
@@ -26,6 +26,7 @@ class RSKLD10Entity(Entity):
             manufacturer="Zoqin / Bolang",
             model="RS-KLD10 (Mini Dinosaur Egg)",
             name=coordinator.name,
+            sw_version=CARD_VERSION,
         )
 
     @property
