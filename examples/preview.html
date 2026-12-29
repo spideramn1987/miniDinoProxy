@@ -313,7 +313,19 @@
             sim.all_loop = data.option === "All Loop";
             logTx(`select(${data.option})`, [0x5a, 0x28, sim.all_loop ? 1 : 0]);
           } else if (key === "white_noise_track") {
-            const idx = Number(data.option.replace("Track ", "")) - 1;
+            const trackNames = [
+              "Ocean Waves",
+              "White Noise",
+              "Summer Night",
+              "Thunderstorm",
+              "Mountain Stream",
+              "Rain",
+              "Train",
+              "Dinosaur Roar",
+            ];
+            let idx = trackNames.indexOf(data.option);
+            if (idx < 0) idx = Number(String(data.option).replace("Track ", "")) - 1;
+            idx = Math.max(0, Math.min(7, idx));
             sim.white_noise_mode = true;
             sim.white_noise_track = idx;
             sim.audio_playing = true;

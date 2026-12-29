@@ -72,10 +72,13 @@ AUDIO_MODE_SETTLE_SEC = 0.45
 # Never hold a 24/7 idle GATT slot or run background reconnect loops: periodic uncached
 # GATT rediscovery + immediate writes over ESPHome BLE proxies can reset the projector's
 # JieLi BLE+Audio MCU into a repeating startup beep/blink loop.
-POST_CONNECT_SETTLE_SEC = 0.25
-POST_NOTIFY_SETTLE_SEC = 0.15
+POST_CONNECT_SETTLE_SEC = 0.40
+POST_NOTIFY_SETTLE_SEC = 0.12
+NOTIFY_RETRY_DELAY_SEC = 0.30
+SEND_RETRY_ATTEMPTS = 3
+SEND_RETRY_DELAY_SEC = 0.45
 IDLE_DISCONNECT_TIMEOUT_SEC = 25.0
-UNEXPECTED_DISCONNECT_COOLDOWN_SEC = 2.5
+UNEXPECTED_DISCONNECT_COOLDOWN_SEC = 1.2
 INITIAL_SYNC_DELAY_SEC = 3.0
 STATUS_WAIT_TIMEOUT_SEC = 0.45
 
@@ -96,6 +99,7 @@ class RSKLD10Coordinator:
         self._last_activity_ts: float = 0.0
         self._last_unexpected_disconnect_ts: float = 0.0
         self._expected_disconnect = False
+        self._notify_enabled = False
         self._last_known_available: bool | None = None
         self._status_event = asyncio.Event()
         self._listeners: set[Callable[[], None]] = set()
@@ -228,6 +232,7 @@ class RSKLD10Coordinator:
             )
             self._expected_disconnect = True
             self._client = None
+            self._notify_enabled = False
             self.state.connected = False
             if client.is_connected:
                 try:
@@ -254,7 +259,7 @@ class RSKLD10Coordinator:
             return
         try:
             await self.async_refresh_status()
-            if STATUS_WAIT_TIMEOUT_SEC > 0:
+            if self._notify_enabled and STATUS_WAIT_TIMEOUT_SEC > 0:
                 await asyncio.wait_for(
                     self._status_event.wait(), timeout=STATUS_WAIT_TIMEOUT_SEC
                 )
@@ -276,6 +281,7 @@ class RSKLD10Coordinator:
             client = self._client
             self._expected_disconnect = True
             self._client = None
+            self._notify_enabled = False
             self.state.connected = False
             if client and client.is_connected:
                 try:
@@ -289,6 +295,7 @@ class RSKLD10Coordinator:
         was_expected = self._expected_disconnect
         self._expected_disconnect = False
         self._client = None
+        self._notify_enabled = False
         self.state.connected = False
         if not was_expected and not self._stopping:
             self._last_unexpected_disconnect_ts = time.monotonic()
@@ -312,6 +319,35 @@ class RSKLD10Coordinator:
         if apply_notification(self.state, data):
             self._call_on_loop(self._status_event.set)
             self._call_on_loop(self._async_notify_listeners)
+
+    async def _async_subscribe_notifications(self, client: BleakClient) -> bool:
+        """Enable 0xFFE2 CCCD (handle 69) with retry and write-only fallback if CCCD errors."""
+        for notify_attempt in range(2):
+            try:
+                await client.start_notify(
+                    NOTIFY_CHAR_UUID, self._on_notification
+                )
+                if POST_NOTIFY_SETTLE_SEC > 0:
+                    await asyncio.sleep(POST_NOTIFY_SETTLE_SEC)
+                return True
+            except (BleakError, TimeoutError) as err:
+                if not getattr(client, "is_connected", False):
+                    raise
+                if notify_attempt == 0 and NOTIFY_RETRY_DELAY_SEC > 0:
+                    _LOGGER.debug(
+                        "RS-KLD10 (%s) CCCD notify setup (handle 69) transient error (%s); retrying",
+                        self.address,
+                        err,
+                    )
+                    await asyncio.sleep(NOTIFY_RETRY_DELAY_SEC)
+                else:
+                    _LOGGER.debug(
+                        "RS-KLD10 (%s) CCCD notify setup (handle 69) unavailable (%s); continuing in write-only mode",
+                        self.address,
+                        err,
+                    )
+                    return False
+        return False
 
     async def async_ensure_connected(self) -> BleakClient:
         """Establish a service-cached GATT connection on demand and subscribe to 0xFFE2 notifications."""
@@ -353,11 +389,21 @@ class RSKLD10Coordinator:
                 ble_device_callback=self._resolve_ble_device,
                 max_attempts=2,
             )
-            if POST_CONNECT_SETTLE_SEC > 0:
-                await asyncio.sleep(POST_CONNECT_SETTLE_SEC)
-            await client.start_notify(NOTIFY_CHAR_UUID, self._on_notification)
-            if POST_NOTIFY_SETTLE_SEC > 0:
-                await asyncio.sleep(POST_NOTIFY_SETTLE_SEC)
+            try:
+                if POST_CONNECT_SETTLE_SEC > 0:
+                    await asyncio.sleep(POST_CONNECT_SETTLE_SEC)
+                self._notify_enabled = await self._async_subscribe_notifications(
+                    client
+                )
+            except Exception:
+                self._notify_enabled = False
+                if getattr(client, "is_connected", False):
+                    self._expected_disconnect = True
+                    try:
+                        await client.disconnect()
+                    except BleakError:
+                        pass
+                raise
 
             self._client = client
             self.state.connected = True
@@ -367,16 +413,17 @@ class RSKLD10Coordinator:
             return client
 
     async def async_send(self, payload: bytes) -> None:
-        """Write a raw command frame to 0xFFE1 on demand with rate limiting and idle auto-disconnect."""
+        """Write a raw command frame to 0xFFE1 on demand with rate limiting, full connect/write retry, and idle auto-disconnect."""
         self._last_activity_ts = time.monotonic()
         async with self._write_lock:
             elapsed = time.monotonic() - self._last_write_ts
             if elapsed < MIN_WRITE_INTERVAL_SEC:
                 await asyncio.sleep(MIN_WRITE_INTERVAL_SEC - elapsed)
 
-            for attempt in range(2):
-                client = await self.async_ensure_connected()
+            for attempt in range(SEND_RETRY_ATTEMPTS):
+                client: BleakClient | None = None
                 try:
+                    client = await self.async_ensure_connected()
                     _LOGGER.debug(
                         "RS-KLD10 (%s) TX: %s", self.address, payload.hex(" ")
                     )
@@ -387,17 +434,35 @@ class RSKLD10Coordinator:
                     self._reset_idle_timer()
                     break
                 except (BleakError, TimeoutError) as err:
-                    _LOGGER.warning(
-                        "RS-KLD10 (%s) write failed (attempt %d): %s",
+                    stale_client = client or self._client
+                    self._client = None
+                    self._notify_enabled = False
+                    self.state.connected = False
+                    if stale_client is not None and getattr(
+                        stale_client, "is_connected", False
+                    ):
+                        self._expected_disconnect = True
+                        try:
+                            await stale_client.disconnect()
+                        except BleakError:
+                            pass
+                    if attempt == SEND_RETRY_ATTEMPTS - 1:
+                        _LOGGER.warning(
+                            "RS-KLD10 (%s) BLE command failed after %d attempts: %s",
+                            self.address,
+                            SEND_RETRY_ATTEMPTS,
+                            err,
+                        )
+                        raise
+                    _LOGGER.debug(
+                        "RS-KLD10 (%s) BLE command attempt %d/%d failed (%s); retrying",
                         self.address,
                         attempt + 1,
+                        SEND_RETRY_ATTEMPTS,
                         err,
                     )
-                    self._client = None
-                    self.state.connected = False
-                    if attempt == 1:
-                        raise
-                    await asyncio.sleep(0.35)
+                    if SEND_RETRY_DELAY_SEC > 0:
+                        await asyncio.sleep(SEND_RETRY_DELAY_SEC)
 
         self._async_notify_listeners()
 
@@ -691,7 +756,7 @@ class RSKLD10Coordinator:
         if self.available:
             try:
                 await self.async_refresh_status()
-                if STATUS_WAIT_TIMEOUT_SEC > 0:
+                if self._notify_enabled and STATUS_WAIT_TIMEOUT_SEC > 0:
                     await asyncio.wait_for(
                         self._status_event.wait(),
                         timeout=STATUS_WAIT_TIMEOUT_SEC,
@@ -749,7 +814,7 @@ class RSKLD10Coordinator:
         if self.available:
             try:
                 await self.async_refresh_status()
-                if STATUS_WAIT_TIMEOUT_SEC > 0:
+                if self._notify_enabled and STATUS_WAIT_TIMEOUT_SEC > 0:
                     await asyncio.wait_for(
                         self._status_event.wait(),
                         timeout=STATUS_WAIT_TIMEOUT_SEC,
@@ -943,7 +1008,7 @@ class RSKLD10Coordinator:
         self.state.active_saved_preset = preset_name
         self._status_event.clear()
         await self.async_send(encode_query_status())
-        if STATUS_WAIT_TIMEOUT_SEC > 0:
+        if self._notify_enabled and STATUS_WAIT_TIMEOUT_SEC > 0:
             try:
                 await asyncio.wait_for(
                     self._status_event.wait(), timeout=STATUS_WAIT_TIMEOUT_SEC

@@ -8,7 +8,7 @@ CONF_ADDRESS = "address"
 CONF_AUTO_REGISTER_CARD = "auto_register_card"
 
 FRONTEND_URL_PATH = "/rs_kld10/rs-kld10-card.js"
-CARD_VERSION = "1.1.5"
+CARD_VERSION = "1.1.6"
 
 # BLE GATT UUIDs
 SERVICE_UUID = "0000ffe0-0000-1000-8000-00805f9b34fb"
@@ -170,14 +170,14 @@ RHYTHM_SCENE_OPTIONS: list[str] = [
     "Game",
 ]
 WHITE_NOISE_TRACK_OPTIONS: list[str] = [
-    "Track 1",
-    "Track 2",
-    "Track 3",
-    "Track 4",
-    "Track 5",
-    "Track 6",
-    "Track 7",
-    "Track 8",
+    "Ocean Waves",
+    "White Noise",
+    "Summer Night",
+    "Thunderstorm",
+    "Mountain Stream",
+    "Rain",
+    "Train",
+    "Dinosaur Roar",
 ]
 
 # Custom Services

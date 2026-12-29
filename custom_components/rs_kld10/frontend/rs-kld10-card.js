@@ -7,7 +7,7 @@
  * across Windows, Android, iOS, macOS, Linux, and wall-tablet WebViews.
  */
 
-const CARD_VERSION = "1.1.5";
+const CARD_VERSION = "1.1.6";
 
 const SVG_PATHS = {
   power: `<path d="M12 3v9"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>`,
@@ -54,6 +54,11 @@ const SVG_PATHS = {
   trophy: `<path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4.5a2.5 2.5 0 0 0 2.5 3M17 6h2.5A2.5 2.5 0 0 1 17 9"/><path d="M12 14v4M8.5 20h7"/>`,
   gift: `<rect x="4" y="9" width="16" height="11" rx="1.5"/><path d="M12 9v11M4 13h16"/><path d="M12 9C9.5 9 8 7.5 8 6s1.8-2 4 1c2.2-3 4-2.5 4-1s-1.5 3-4 3z"/>`,
   rocket: `<path d="M12 3c3.5 2.5 5 6.5 4.5 11.5L12 17l-4.5-2.5C7 9.5 8.5 5.5 12 3z"/><circle cx="12" cy="10" r="1.8"/><path d="M7.5 13.5L5 16.5l2.5.5M16.5 13.5l2.5 3-2.5.5"/>`,
+  campNight: `<path d="M9 4.5a3.2 3.2 0 1 0 3.2 3.2A2.6 2.6 0 0 1 9 4.5z"/><path d="M8 20l5.5-9.5L19 20H8z"/><path d="M13.5 10.5L11 20"/><circle cx="17.5" cy="6.5" r="0.9" fill="currentColor" stroke="none"/>`,
+  storm: `<path d="M7 15h10a3.8 3.8 0 0 0 .5-7.57A5.3 5.3 0 0 0 7.2 6.2 3.6 3.6 0 0 0 7 15z"/><path d="M13 13l-2.5 4.2h3L11.5 21"/>`,
+  stream: `<path d="M3.5 11L8 5.5l3.5 4L15.5 5l5 6"/><path d="M12 11c-3.5 1.5-3.5 3.5 0 5s3.5 3.5-1 5"/>`,
+  train: `<rect x="6.5" y="5.5" width="11" height="12" rx="2"/><path d="M9.5 3.5h5M12 3.5v2M6.5 11.5h11"/><circle cx="9.3" cy="14.6" r="0.9" fill="currentColor" stroke="none"/><circle cx="14.7" cy="14.6" r="0.9" fill="currentColor" stroke="none"/><path d="M8.5 17.5L6.5 21M15.5 17.5l2 3.5M7.5 19.5h9"/>`,
+  dino: `<path d="M4 20v-5c0-5 3.5-9 8.5-9H18a2 2 0 0 1 2 2v2.2L15.5 11l3.8 2.2-.8 1.8H13v5"/><path d="M21 9.5l1.5-.8M21.2 11.5h1.6"/><circle cx="15.2" cy="8.3" r="0.9" fill="currentColor" stroke="none"/>`,
 };
 
 function svgIcon(name, size = 20) {
@@ -132,14 +137,14 @@ const SCENE_CATALOG = {
 };
 
 const WHITE_NOISE_TRACKS = [
-  { idx: 0, option: "Track 1", label: "Track 1 - Rainstorm", icon: "rain" },
-  { idx: 1, option: "Track 2", label: "Track 2 - Ocean Tide", icon: "waves" },
-  { idx: 2, option: "Track 3", label: "Track 3 - Summer Night", icon: "moon" },
-  { idx: 3, option: "Track 4", label: "Track 4 - Forest Birds", icon: "bird" },
-  { idx: 4, option: "Track 5", label: "Track 5 - Flowing Brook", icon: "droplet" },
-  { idx: 5, option: "Track 6", label: "Track 6 - Campfire", icon: "flame" },
-  { idx: 6, option: "Track 7", label: "Track 7 - Thunder & Rain", icon: "bolt" },
-  { idx: 7, option: "Track 8", label: "Track 8 - Cradle Lullaby", icon: "musicNote" },
+  { idx: 0, option: "Ocean Waves", label: "Ocean Waves", icon: "waves" },
+  { idx: 1, option: "White Noise", label: "White Noise", icon: "equalizer" },
+  { idx: 2, option: "Summer Night", label: "Summer Night", icon: "campNight" },
+  { idx: 3, option: "Thunderstorm", label: "Thunderstorm", icon: "storm" },
+  { idx: 4, option: "Mountain Stream", label: "Mountain Stream", icon: "stream" },
+  { idx: 5, option: "Rain", label: "Rain", icon: "rain" },
+  { idx: 6, option: "Train", label: "Train", icon: "train" },
+  { idx: 7, option: "Dinosaur Roar", label: "Dinosaur Roar", icon: "dino" },
 ];
 
 const RHYTHM_SCENES = [
@@ -2173,28 +2178,36 @@ class RSKLD10Card extends HTMLElement {
     const { state } = this._resolveDevice();
 
     if (kind === "tracks") {
+      const { entitiesByKey } = this._resolveDevice();
+      const wnEid = entitiesByKey.white_noise_track;
+      const wnObj = wnEid && this._hass && this._hass.states && this._hass.states[wnEid];
+      const backendOpts =
+        (wnObj && wnObj.attributes && Array.isArray(wnObj.attributes.options) && wnObj.attributes.options) || [];
       sheet.innerHTML = `
         <div class="sheet-head">
-          <span class="sheet-title">Built-in White Noise & Lullabies</span>
+          <span class="sheet-title">Built-in White Noise Sounds</span>
           <button class="sheet-close" id="sheetClose">${svgIcon("close", 18)}</button>
         </div>
         <div class="option-list">
           ${WHITE_NOISE_TRACKS.map(
             (t) => `
-            <button class="opt-btn ${state.white_noise_mode && state.white_noise_track === t.idx ? "active" : ""}" data-track-opt="${t.option}">
+            <button class="opt-btn ${state.white_noise_mode && state.white_noise_track === t.idx ? "active" : ""}" data-track-idx="${t.idx}">
               ${svgIcon(t.icon, 17)}
               <span>${t.label}</span>
             </button>`
           ).join("")}
         </div>
       `;
-      sheet.querySelectorAll("[data-track-opt]").forEach((btn) => {
+      sheet.querySelectorAll("[data-track-idx]").forEach((btn) => {
         btn.addEventListener("click", () => {
+          const idx = Number(btn.dataset.trackIdx);
+          const tr = WHITE_NOISE_TRACKS[idx] || WHITE_NOISE_TRACKS[0];
+          const option = backendOpts[idx] || tr.option;
           this._callEntityService(
             "select",
             "select_option",
             "white_noise_track",
-            { option: btn.dataset.trackOpt }
+            { option }
           );
           this._closeModal();
         });
@@ -2763,7 +2776,7 @@ data:
       coreIconEl.innerHTML = svgIcon(coreIconName, 38);
     }
     root.getElementById("musicCoreSub").textContent = state.white_noise_mode
-      ? trackInfo.label.split("-")[1].trim()
+      ? trackInfo.label
       : "Bluetooth";
     root
       .getElementById("musicHalo")
