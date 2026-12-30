@@ -20,9 +20,20 @@ from .const import DOMAIN, KNOWN_LOCAL_NAMES, SERVICE_UUID
 MAC_REGEX = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$")
 
 
+MAX_DISCOVERY_NAME_LEN = 64
+
+
+def _clean_ble_name(raw_name: str | None) -> str:
+    """Strip non-printable characters and bound BLE advertised local_name length."""
+    if not raw_name:
+        return ""
+    printable = "".join(ch for ch in raw_name if ch.isprintable()).strip()
+    return printable[:MAX_DISCOVERY_NAME_LEN]
+
+
 def _is_supported_device(discovery_info: BluetoothServiceInfoBleak) -> bool:
     """Return True if discovery_info matches an RS-KLD10 projector."""
-    name = (discovery_info.name or "").strip().upper()
+    name = _clean_ble_name(discovery_info.name).upper()
     if any(name.startswith(prefix.upper()) for prefix in KNOWN_LOCAL_NAMES):
         return True
     service_uuids = [u.lower() for u in (discovery_info.service_uuids or [])]
@@ -46,7 +57,8 @@ class RSKLD10ConfigFlow(ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(format_mac(discovery_info.address))
         self._abort_if_unique_id_configured()
         self._discovery_info = discovery_info
-        title = discovery_info.name or f"RS-KLD10 ({discovery_info.address})"
+        clean_name = _clean_ble_name(discovery_info.name)
+        title = clean_name or f"RS-KLD10 ({discovery_info.address})"
         self.context["title_placeholders"] = {"name": title}
         return await self.async_step_bluetooth_confirm()
 
@@ -55,8 +67,9 @@ class RSKLD10ConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Confirm Bluetooth discovery."""
         assert self._discovery_info is not None
+        clean_name = _clean_ble_name(self._discovery_info.name)
         title = (
-            self._discovery_info.name
+            clean_name
             or f"Mini Dinosaur Egg ({self._discovery_info.address[-5:]})"
         )
         if user_input is not None:
@@ -111,9 +124,8 @@ class RSKLD10ConfigFlow(ConfigFlow, domain=DOMAIN):
                 continue
             if _is_supported_device(info):
                 addr = info.address.upper()
-                self._discovered_devices[addr] = (
-                    f"{info.name or 'RS-KLD10'} ({addr})"
-                )
+                clean_name = _clean_ble_name(info.name) or "RS-KLD10"
+                self._discovered_devices[addr] = f"{clean_name} ({addr})"
 
         if self._discovered_devices and not errors:
             default_addr = next(iter(self._discovered_devices))

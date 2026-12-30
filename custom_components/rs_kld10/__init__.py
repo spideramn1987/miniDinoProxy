@@ -21,6 +21,11 @@ from .const import (
     CARD_VERSION,
     DOMAIN,
     FRONTEND_URL_PATH,
+    MAX_CUSTOM_SCENE_STOPS,
+    MAX_PRESET_NAME_LEN,
+    MAX_RAW_COMMAND_BYTES,
+    MIN_RAW_COMMAND_BYTES,
+    PROTO_HEADER,
     SERVICE_ACTIVATE_PRESET,
     SERVICE_DELETE_PRESET,
     SERVICE_SAVE_PRESET,
@@ -66,6 +71,24 @@ def _parse_hex_color(value: str) -> tuple[int, int, int]:
         int(cleaned[0:2], 16),
         int(cleaned[2:4], 16),
         int(cleaned[4:6], 16),
+    )
+
+
+def _parse_color_stop(item: Any) -> tuple[int, int, int]:
+    """Validate and parse a '#RRGGBB' hex string or [R, G, B] list/tuple into clamped 0-255 ints."""
+    try:
+        if isinstance(item, str):
+            return _parse_hex_color(item)
+        if isinstance(item, (list, tuple)) and len(item) == 3:
+            return (
+                max(0, min(255, int(item[0]))),
+                max(0, min(255, int(item[1]))),
+                max(0, min(255, int(item[2]))),
+            )
+    except (TypeError, ValueError) as err:
+        raise HomeAssistantError(f"Invalid RGB color stop {item!r}") from err
+    raise HomeAssistantError(
+        f"Invalid RGB color stop {item!r}; expected '#RRGGBB' or [R, G, B]"
     )
 
 
@@ -208,12 +231,13 @@ def _async_register_services(hass: HomeAssistant) -> None:
 
     async def _handle_set_custom_scene(call: ServiceCall) -> None:
         raw_colors: list[Any] = call.data["colors"]
-        rgb_stops: list[tuple[int, int, int]] = []
-        for item in raw_colors:
-            if isinstance(item, str):
-                rgb_stops.append(_parse_hex_color(item))
-            elif isinstance(item, (list, tuple)) and len(item) == 3:
-                rgb_stops.append((int(item[0]), int(item[1]), int(item[2])))
+        if not raw_colors or len(raw_colors) > MAX_CUSTOM_SCENE_STOPS:
+            raise HomeAssistantError(
+                f"Custom scene requires 1 to {MAX_CUSTOM_SCENE_STOPS} color stops"
+            )
+        rgb_stops: list[tuple[int, int, int]] = [
+            _parse_color_stop(item) for item in raw_colors
+        ]
         kwargs = {
             k: call.data[k]
             for k in (
@@ -239,19 +263,30 @@ def _async_register_services(hass: HomeAssistant) -> None:
             .replace(":", "")
             .replace("-", "")
             .replace("0x", "")
+            .replace("0X", "")
         )
         try:
             payload = bytes.fromhex(cleaned)
         except ValueError as err:
             raise HomeAssistantError(f"Invalid hex payload: {raw_hex}") from err
+        if not (MIN_RAW_COMMAND_BYTES <= len(payload) <= MAX_RAW_COMMAND_BYTES):
+            raise HomeAssistantError(
+                f"Raw command must be {MIN_RAW_COMMAND_BYTES} to {MAX_RAW_COMMAND_BYTES} bytes (got {len(payload)})"
+            )
+        if payload[0] != PROTO_HEADER:
+            raise HomeAssistantError(
+                f"RS-KLD10 commands must start with protocol header 0x{PROTO_HEADER:02X}"
+            )
         for coord in _resolve_target_coordinators(hass, call):
             await coord.async_send(payload)
 
     async def _handle_save_preset(call: ServiceCall) -> None:
         preset_store: RSKLD10PresetStore = hass.data[DOMAIN][DATA_PRESET_STORE]
         name: str = call.data["name"].strip()
-        if not name:
-            raise HomeAssistantError("Preset name cannot be empty")
+        if not name or len(name) > MAX_PRESET_NAME_LEN:
+            raise HomeAssistantError(
+                f"Preset name must be 1 to {MAX_PRESET_NAME_LEN} characters"
+            )
         include_audio: bool = call.data.get("include_audio", True)
         include_timer: bool = call.data.get("include_sleep_timer", True)
         coord = _resolve_target_coordinators(hass, call)[0]
@@ -259,7 +294,10 @@ def _async_register_services(hass: HomeAssistant) -> None:
             include_audio=include_audio,
             include_sleep_timer=include_timer,
         )
-        canonical = await preset_store.async_save_preset(name, snapshot)
+        try:
+            canonical = await preset_store.async_save_preset(name, snapshot)
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
         coord.state.active_saved_preset = canonical
         coord._async_notify_listeners()
 
@@ -376,7 +414,9 @@ def _async_register_services(hass: HomeAssistant) -> None:
         schema=vol.Schema(
             {
                 **_device_selector_fields,
-                vol.Required("name"): cv.string,
+                vol.Required("name"): vol.All(
+                    cv.string, vol.Length(min=1, max=MAX_PRESET_NAME_LEN)
+                ),
                 vol.Optional("include_audio", default=True): cv.boolean,
                 vol.Optional("include_sleep_timer", default=True): cv.boolean,
             }
@@ -389,7 +429,9 @@ def _async_register_services(hass: HomeAssistant) -> None:
         schema=vol.Schema(
             {
                 **_device_selector_fields,
-                vol.Required("name"): cv.string,
+                vol.Required("name"): vol.All(
+                    cv.string, vol.Length(min=1, max=MAX_PRESET_NAME_LEN)
+                ),
             }
         ),
     )
@@ -399,7 +441,9 @@ def _async_register_services(hass: HomeAssistant) -> None:
         _handle_delete_preset,
         schema=vol.Schema(
             {
-                vol.Required("name"): cv.string,
+                vol.Required("name"): vol.All(
+                    cv.string, vol.Length(min=1, max=MAX_PRESET_NAME_LEN)
+                ),
             }
         ),
     )

@@ -924,11 +924,19 @@ class RSKLD10Coordinator:
         c_bri = int(data.get("rgb_brightness", 100))
         s_bri = int(data.get("star_brightness", 100))
         c_sat = int(data.get("rgb_saturation", 100))
-        rgb = data.get("rgb_color") or [0, 0, 255]
-        r, g, b = int(rgb[0]), int(rgb[1]), int(rgb[2])
+        raw_rgb = data.get("rgb_color")
+        if isinstance(raw_rgb, (list, tuple)) and len(raw_rgb) >= 3:
+            try:
+                r = max(0, min(255, int(raw_rgb[0])))
+                g = max(0, min(255, int(raw_rgb[1])))
+                b = max(0, min(255, int(raw_rgb[2])))
+            except (TypeError, ValueError):
+                r, g, b = 0, 0, 255
+        else:
+            r, g, b = 0, 0, 255
         o_breathe = bool(data.get("ocean_breathe", False))
         s_breathe = bool(data.get("star_breathe", False))
-        speed = int(data.get("wave_speed", 2))
+        speed = max(0, min(3, int(data.get("wave_speed", 2))))
 
         # 2. Restore Lighting / Scene Mode
         if effect and effect in PRESET_SCENES:
@@ -940,7 +948,22 @@ class RSKLD10Coordinator:
         ):
             cs = dict(data["custom_scene"])
             raw_stops = cs.pop("colors", [[0, 128, 255]])
-            stops = [(int(c[0]), int(c[1]), int(c[2])) for c in raw_stops]
+            stops: list[tuple[int, int, int]] = []
+            if isinstance(raw_stops, list):
+                for c in raw_stops[:8]:
+                    if isinstance(c, (list, tuple)) and len(c) >= 3:
+                        try:
+                            stops.append(
+                                (
+                                    max(0, min(255, int(c[0]))),
+                                    max(0, min(255, int(c[1]))),
+                                    max(0, min(255, int(c[2]))),
+                                )
+                            )
+                        except (TypeError, ValueError):
+                            continue
+            if not stops:
+                stops = [(0, 128, 255)]
             self.state.active_effect = "Custom Scene"
             self.state.last_custom_scene = {
                 "colors": [list(c) for c in stops],

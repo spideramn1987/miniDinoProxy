@@ -441,8 +441,8 @@ def apply_notification(state: RSKLD10State, data: bytes | bytearray) -> bool:
 
     if opcode == OP_QUERY_STATUS and len(data) >= 26:
         state.reply_status = data[2]
-        state.sleep_timer_hours = data[3]
-        state.sleep_timer_minutes = data[4]
+        state.sleep_timer_hours = _clamp(data[3], 0, 4)
+        state.sleep_timer_minutes = _clamp(data[4], 0, 59)
         state.master_power = data[5] == 0x01
         state.ocean_power = data[6] == 0x01
         mask = data[7]

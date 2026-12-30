@@ -154,8 +154,13 @@
     function logTx(svcName, bytes) {
       const row = document.createElement("div");
       row.className = "log-entry";
-      const hexStr = bytes.map(hex2).join(" ");
-      row.innerHTML = `<span class="svc">${svcName}</span> → <span class="hex">${hexStr}</span>`;
+      const svcSpan = document.createElement("span");
+      svcSpan.className = "svc";
+      svcSpan.textContent = String(svcName);
+      const hexSpan = document.createElement("span");
+      hexSpan.className = "hex";
+      hexSpan.textContent = bytes.map(hex2).join(" ");
+      row.append(svcSpan, document.createTextNode(" \u2192 "), hexSpan);
       logEl.prepend(row);
     }
 

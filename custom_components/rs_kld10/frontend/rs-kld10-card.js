@@ -7,7 +7,7 @@
  * across Windows, Android, iOS, macOS, Linux, and wall-tablet WebViews.
  */
 
-const CARD_VERSION = "1.1.7";
+const CARD_VERSION = "1.1.8";
 
 const SVG_PATHS = {
   power: `<path d="M12 3v9"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>`,
@@ -158,6 +158,25 @@ const RHYTHM_SCENES = [
 const WAVE_SPEEDS = ["Stop", "Slow", "Medium", "Fast"];
 const PAGES = ["Ocean Wave", "Star", "Music", "Scene"];
 
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function sanitizeHexColor(val, fallback = "#00e5ff") {
+  const s = String(val || "").trim();
+  return /^#[0-9a-fA-F]{6}$/.test(s) ? s.toLowerCase() : fallback;
+}
+
+function clampByte(val) {
+  const n = Math.round(Number(val));
+  return Number.isFinite(n) ? Math.max(0, Math.min(255, n)) : 0;
+}
+
 function hslToRgb(h, s = 1, l = 0.5) {
   const c = (1 - Math.abs(2 * l - 1)) * s;
   const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
@@ -279,7 +298,44 @@ class RSKLD10Card extends HTMLElement {
       const raw = localStorage.getItem("rs_kld10_custom_scenes_v1");
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length) return parsed;
+        if (Array.isArray(parsed) && parsed.length) {
+          const sanitized = parsed
+            .filter((item) => item && typeof item === "object")
+            .slice(0, 8)
+            .map((item) => {
+              const rawColors = Array.isArray(item.colors) ? item.colors : [];
+              const colors = rawColors
+                .slice(0, 8)
+                .map((c) => sanitizeHexColor(c));
+              return {
+                name:
+                  String(item.name || "Custom Scene")
+                    .trim()
+                    .slice(0, 64) || "Custom Scene",
+                colors: colors.length ? colors : ["#00e5ff"],
+                color_action: Math.max(
+                  0,
+                  Math.min(2, Math.round(Number(item.color_action) || 0))
+                ),
+                change_rate: Math.max(
+                  1,
+                  Math.min(100, Math.round(Number(item.change_rate) || 70))
+                ),
+                wave_speed: Math.max(
+                  0,
+                  Math.min(3, Math.round(Number(item.wave_speed) || 2))
+                ),
+                laser_enabled: Boolean(item.laser_enabled ?? true),
+                laser_brightness: Math.max(
+                  1,
+                  Math.min(100, Math.round(Number(item.laser_brightness) || 80))
+                ),
+                laser_breathe: Boolean(item.laser_breathe ?? false),
+                white_enabled: Boolean(item.white_enabled ?? false),
+              };
+            });
+          if (sanitized.length) return sanitized;
+        }
       }
     } catch (_e) {
       // ignore storage restrictions
@@ -2149,7 +2205,7 @@ class RSKLD10Card extends HTMLElement {
     wrap.innerHTML = this._customScenes
       .map(
         (cs, idx) =>
-          `<button class="custom-chip" data-cs-idx="${idx}">${svgIcon("sparkles", 13)} <span>${cs.name}</span></button>`
+          `<button class="custom-chip" data-cs-idx="${idx}">${svgIcon("sparkles", 13)} <span>${this._escapeHtml(cs.name)}</span></button>`
       )
       .join("");
     wrap.querySelectorAll("[data-cs-idx]").forEach((btn) => {
@@ -2335,14 +2391,14 @@ class RSKLD10Card extends HTMLElement {
         <span class="sheet-title">Create Custom Scene (Up to 8 Colors)</span>
         <button class="sheet-close" id="sheetClose">${svgIcon("close", 18)}</button>
       </div>
-      <input class="field-input" id="csName" placeholder="Scene Name" value="${d.name}" />
+      <input class="field-input" id="csName" maxlength="64" placeholder="Scene Name" value="${this._escapeHtml(d.name)}" />
       <div style="font-size:0.76rem;color:var(--text-muted);">Color Stops (${d.colors.length}/8):</div>
       <div class="color-stops-row" id="csStops">
         ${d.colors
           .map(
             (hex, i) => `
           <span class="color-stop-wrap">
-            <input type="color" data-stop-idx="${i}" value="${hex}" />
+            <input type="color" data-stop-idx="${i}" value="${sanitizeHexColor(hex)}" />
           </span>`
           )
           .join("")}
@@ -2406,8 +2462,8 @@ class RSKLD10Card extends HTMLElement {
     sheet.querySelector("#csSaveRun").addEventListener("click", () => {
       const saved = {
         ...d,
-        name: (d.name || "Custom Scene").trim(),
-        colors: [...d.colors],
+        name: (d.name || "Custom Scene").trim().slice(0, 64) || "Custom Scene",
+        colors: d.colors.slice(0, 8).map((c) => sanitizeHexColor(c)),
       };
       const existingIdx = this._customScenes.findIndex(
         (s) => s.name.toLowerCase() === saved.name.toLowerCase()
@@ -2432,11 +2488,7 @@ class RSKLD10Card extends HTMLElement {
   }
 
   _escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+    return escapeHtml(str);
   }
 
   _renderSavedPresetsStrip(state) {
@@ -2490,7 +2542,7 @@ class RSKLD10Card extends HTMLElement {
         <p class="preset-hint">
           Dial in your Ocean Wave, Star laser, Music/White Noise, and Sleep Timer settings, then save them as a named preset to recall anytime or from Home Assistant automations.
         </p>
-        <input class="field-input" id="presetNameInput" placeholder="Preset name (e.g. Bedtime, Movie Nebula)" value="${this._escapeHtml(dp.name)}" />
+        <input class="field-input" id="presetNameInput" maxlength="64" placeholder="Preset name (e.g. Bedtime, Movie Nebula)" value="${this._escapeHtml(dp.name)}" />
         <div class="preset-check-row">
           <span>Include Audio / White Noise</span>
           <button class="pill-switch ${dp.include_audio ? "on" : ""}" id="swPresetAudio"></button>
@@ -2651,7 +2703,10 @@ data:
       )
     );
 
-    const [r, g, b] = state.rgb_color;
+    const [rawR, rawG, rawB] = state.rgb_color;
+    const r = clampByte(rawR);
+    const g = clampByte(rawG);
+    const b = clampByte(rawB);
     const shell = root.getElementById("cardShell");
     shell.style.setProperty("--nebula-a", `rgba(${r}, ${g}, ${b}, 0.34)`);
     shell.style.setProperty(
@@ -2842,13 +2897,13 @@ class RSKLD10CardEditor extends HTMLElement {
       <div class="editor">
         <label>
           Card Title
-          <input id="edTitle" type="text" value="${this._config.title || "Mini Dinosaur Egg"}" />
+          <input id="edTitle" type="text" value="${escapeHtml(this._config.title || "Mini Dinosaur Egg")}" />
         </label>
         <label>
           Ocean Wave Light Entity (auto-detected if blank)
-          <input id="edEntity" list="rsLights" value="${this._config.entity || ""}" placeholder="light.mini_dinosaur_egg_ocean_wave" />
+          <input id="edEntity" list="rsLights" value="${escapeHtml(this._config.entity || "")}" placeholder="light.mini_dinosaur_egg_ocean_wave" />
           <datalist id="rsLights">
-            ${lights.map((eid) => `<option value="${eid}"></option>`).join("")}
+            ${lights.map((eid) => `<option value="${escapeHtml(eid)}"></option>`).join("")}
           </datalist>
         </label>
         <label>

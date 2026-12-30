@@ -9,7 +9,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN
+from .const import DOMAIN, MAX_PRESET_NAME_LEN, MAX_SAVED_PRESETS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,7 +72,15 @@ class RSKLD10PresetStore:
         cleaned = name.strip()
         if not cleaned:
             raise ValueError("Preset name cannot be empty")
+        if len(cleaned) > MAX_PRESET_NAME_LEN:
+            raise ValueError(
+                f"Preset name cannot exceed {MAX_PRESET_NAME_LEN} characters"
+            )
         existing = self.resolve_name(cleaned)
+        if existing is None and len(self._presets) >= MAX_SAVED_PRESETS:
+            raise ValueError(
+                f"Maximum of {MAX_SAVED_PRESETS} saved presets reached; delete or overwrite an existing preset"
+            )
         canonical = existing or cleaned
         # Replace in-place or append while preserving user casing if updated
         if existing and existing != cleaned:
